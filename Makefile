@@ -7,7 +7,7 @@ export FIVEFOLD_ADMIN_DSN FIVEFOLD_TEMPORAL_CLI
 
 .DEFAULT_GOAL := help
 .PHONY: help setup temporal-setup check-temporal tla-setup check-tla tla-tables tla-ci tla-nightly fmt lint typecheck test test-fast test-pg check db-up db-down db-reset demo \
-	viewer-build viewer viewer-e2e clean
+	viewer-build viewer viewer-e2e preflight-google-adk clean
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -83,3 +83,8 @@ viewer-e2e: ## Check the served viewer in Chromium and save a screenshot (needs 
 clean: ## Remove caches
 	rm -rf .mypy_cache .ruff_cache .pytest_cache .hypothesis
 	find src tests -name __pycache__ -type d -prune -exec rm -rf {} +
+
+preflight-google-adk: ## Run the Google ADK driver's zero-cost preflight (needs PostgreSQL; record 0027)
+	cd experiments/external-agents/proxy && $(UV) sync --frozen
+	cd experiments/external-agents/google-adk && $(UV) sync --frozen
+	$(UV) run --frozen pytest experiments/external-agents/google-adk/preflight -m pg
