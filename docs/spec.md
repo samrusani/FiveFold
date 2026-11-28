@@ -397,7 +397,7 @@ Detail: 0009, 0018 and 0020.
 
 ## Later releases
 
-- **Receipts (v0.3):** export the action event log as signed, chained records in an existing format. The format must carry outcome unknown and authority at commit.
+- **Receipts (v0.4):** export the action event log as signed, chained records in an existing format. The format must carry outcome unknown and authority at commit.
 
 ## Repo layout
 

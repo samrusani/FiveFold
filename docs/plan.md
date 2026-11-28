@@ -21,14 +21,20 @@ The [bounded TLA+ gateway model](adr/0021-tla-gateway-model.md) and [run shrinki
 
 ### Next releases
 
-1. Complete the scoring changes in records 0025 and 0026, item 1. Replay
-   the expected cells and check the saved results. Propose records 0027
-   and 0028 for the evaluation protocol and second domain. Verify the
-   path from a fresh installation to a scored run of an external agent.
-2. After the protocol is accepted, run the external evaluation on a
-   tagged pre-release. Review the results and evidence before publishing
-   the preprint, write-up and results site together.
-3. Add receipt export for v0.3 after the launch. It needs its own
+1. Done: order terms are scored against the cited quote (record 0025),
+   and memory facts count in feasibility (record 0026, item 1). Records
+   0027 (the external evaluation) and 0028 (refunds) are accepted.
+2. Before the evaluation's pre-release, build items 2 to 4 of record
+   0026, the issue #171 fixes on the paths the runs use, and the refunds
+   family. Build the evaluation tooling: framework drivers, a recording
+   and metering proxy, preflights, the MCP server fixtures, prompt
+   caching and a runbook.
+3. Tag the pre-release `v0.3.0a1`. Run the parts that cost nothing: the
+   MCP servers and the local open-weight models. The paid parts run
+   after a dated amendment to record 0027 sets their budget.
+4. Review the results and evidence, then publish the preprint, write-up
+   and results site together.
+5. Add receipt export for v0.4 after the launch. It needs its own
    accepted decision record.
 
 ## Teams
