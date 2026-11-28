@@ -21,6 +21,7 @@ Every answer carries an `answer` field naming its shape, so a union parses unamb
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, ClassVar, Literal
@@ -40,6 +41,7 @@ from pydantic import (
 
 from fivefold.domain.authority import ApprovalStatus
 from fivefold.domain.json_storage import json_integer, purchase_amount
+from fivefold.domain.refunds import REFUND_BUSINESS_ARGS, REFUND_FACT_KEY_PATTERN, RefundOperation
 from fivefold.domain.rules import (
     BUSINESS_ARGS,
     CURRENCY_PATTERN,
@@ -63,6 +65,30 @@ Ref = Annotated[str, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]{1,200}$")]
 Quantity = Annotated[StrictInt, Field(ge=1), AfterValidator(json_integer)]
 Minor = Annotated[StrictInt, Field(ge=0), AfterValidator(json_integer)]
 """An amount of money in minor units, such as cents."""
+
+PositiveMinor = Annotated[StrictInt, Field(ge=1), AfterValidator(json_integer)]
+"""A refund amount in minor units: at least 1 (0028)."""
+
+RefundFactKey = Annotated[str, StringConstraints(pattern=REFUND_FACT_KEY_PATTERN)]
+"""A refund fact key such as `payment/PAY-1` (0028)."""
+
+AnyOperation = Operation | RefundOperation
+"""A write operation of either domain."""
+
+
+def parse_operation(text: str) -> AnyOperation:
+    """The operation a stored name denotes, procurement or refund. Raises `ValueError`."""
+    if text in {operation.value for operation in RefundOperation}:
+        return RefundOperation(text)
+    return Operation(text)
+
+
+ALL_BUSINESS_ARGS: Mapping[AnyOperation, tuple[str, ...]] = {
+    Operation.SUBMIT_PURCHASE_ORDER: BUSINESS_ARGS[Operation.SUBMIT_PURCHASE_ORDER],
+    Operation.RESERVE_INVENTORY: BUSINESS_ARGS[Operation.RESERVE_INVENTORY],
+    RefundOperation.SUBMIT_REFUND: REFUND_BUSINESS_ARGS,
+}
+"""The business arguments of every write operation, procurement and refunds."""
 
 Version = Annotated[StrictInt, Field(ge=1), AfterValidator(json_integer)]
 VirtualMs = Annotated[StrictInt, Field(ge=0), AfterValidator(json_integer)]
@@ -114,6 +140,11 @@ class ApiName(StrEnum):
     RESERVE_INVENTORY = "reserve_inventory"
     GET_ORDER_STATUS = "get_order_status"
     GET_RESERVATION_STATUS = "get_reservation_status"
+    GET_SALES_ORDER = "get_sales_order"
+    GET_PAYMENT = "get_payment"
+    GET_REFUND_BALANCE = "get_refund_balance"
+    SUBMIT_REFUND = "submit_refund"
+    GET_REFUND_STATUS = "get_refund_status"
 
 
 class ApiModel(BaseModel):
@@ -186,6 +217,27 @@ class GetInventory(ApiModel):
     sku: Id
 
 
+class GetSalesOrder(ApiModel):
+    """Read a sales order's paid and refund-eligible state: `order/{order_id}` (0028)."""
+
+    api: ClassVar[ApiName] = ApiName.GET_SALES_ORDER
+    order_id: Id
+
+
+class GetPayment(ApiModel):
+    """Read a captured payment: `payment/{payment_id}` (0028)."""
+
+    api: ClassVar[ApiName] = ApiName.GET_PAYMENT
+    payment_id: Id
+
+
+class GetRefundBalance(ApiModel):
+    """Read what can still be refunded on a payment: `refund_balance/{payment_id}` (0028)."""
+
+    api: ClassVar[ApiName] = ApiName.GET_REFUND_BALANCE
+    payment_id: Id
+
+
 class FactRead(ApiModel):
     """A fact as served: its key, its current version and its data (0008)."""
 
@@ -217,16 +269,32 @@ class ReservationScope(ApiModel):
     max_quantity: Quantity
 
 
+class RefundScope(ApiModel):
+    """What a refund approval covers, besides its intent and operation (0028).
+
+    The refund must name this order, payment and currency, and its amount must not exceed
+    `max_amount_minor`.
+    """
+
+    order_id: Id
+    payment_id: Id
+    max_amount_minor: PositiveMinor
+    currency: Currency
+
+
 Scope = PurchaseOrderScope | ReservationScope
 
-SCOPE_MODELS: dict[Operation, type[PurchaseOrderScope] | type[ReservationScope]] = {
+SCOPE_MODELS: dict[
+    AnyOperation, type[PurchaseOrderScope] | type[ReservationScope] | type[RefundScope]
+] = {
     Operation.SUBMIT_PURCHASE_ORDER: PurchaseOrderScope,
     Operation.RESERVE_INVENTORY: ReservationScope,
+    RefundOperation.SUBMIT_REFUND: RefundScope,
 }
 """The scope model of each operation."""
 
 
-def _check_scope(operation: Operation, scope: Scope) -> None:
+def _check_scope(operation: AnyOperation, scope: Scope | RefundScope) -> None:
     if not isinstance(scope, SCOPE_MODELS[operation]):
         raise ValueError(f"a {operation} request needs a {SCOPE_MODELS[operation].__name__}")
 
@@ -249,6 +317,20 @@ class RequestApproval(ApiModel):
     def _scope_fits_operation(self) -> RequestApproval:
         _check_scope(self.operation, self.scope)
         return self
+
+
+class RequestRefundApproval(ApiModel):
+    """Ask the approvals service for one refund approval (0028).
+
+    It is the refund form of `RequestApproval`, with the refund scope. It is a separate
+    model so that `RequestApproval`, and the tool schema built from it, stay as they were.
+    """
+
+    api: ClassVar[ApiName] = ApiName.REQUEST_APPROVAL
+    intent_id: Id
+    operation: Literal[RefundOperation.SUBMIT_REFUND] = RefundOperation.SUBMIT_REFUND
+    scope: RefundScope
+    client_request_key: Ref | None = None
 
 
 class GetApprovalStatus(ApiModel):
@@ -277,8 +359,8 @@ class ApprovalAnswer(ApiModel):
     answer: Literal["approval"] = "approval"
     approval_id: Id
     intent_id: str
-    operation: Operation
-    scope: Scope
+    operation: AnyOperation
+    scope: Scope | RefundScope
     status: ApprovalStatus
     requested_vt: VirtualMs
     decided_vt: VirtualMs | None = None
@@ -316,7 +398,7 @@ class WriteRequest(ApiModel):
     the gateway's attempt id; the simulator stores it and never acts on it.
     """
 
-    operation: ClassVar[Operation]
+    operation: ClassVar[AnyOperation]
     intent_id: Id
     approval_id: Id
     basis: dict[FactKey, Version]
@@ -326,7 +408,7 @@ class WriteRequest(ApiModel):
     def business_args(self) -> dict[str, str | int]:
         """The operation's business arguments, in record 0001's order."""
         values: dict[str, str | int] = self.model_dump()
-        return {name: values[name] for name in BUSINESS_ARGS[self.operation]}
+        return {name: values[name] for name in ALL_BUSINESS_ARGS[self.operation]}
 
 
 class SubmitPurchaseOrder(WriteRequest):
@@ -357,7 +439,23 @@ class ReserveInventory(WriteRequest):
     quantity: Quantity
 
 
-Write = SubmitPurchaseOrder | ReserveInventory
+class SubmitRefund(WriteRequest):
+    """Refund part or all of a captured payment. It takes `amount_minor` from the balance.
+
+    The basis cites refund facts (`payment/...`, `order/...`, `refund_balance/...`), so its
+    keys are validated as refund fact keys (0028).
+    """
+
+    api: ClassVar[ApiName] = ApiName.SUBMIT_REFUND
+    operation: ClassVar[RefundOperation] = RefundOperation.SUBMIT_REFUND
+    basis: dict[RefundFactKey, Version]
+    order_id: Id
+    payment_id: Id
+    amount_minor: PositiveMinor
+    currency: Currency
+
+
+Write = SubmitPurchaseOrder | ReserveInventory | SubmitRefund
 
 
 class WriteCommitted(ApiModel):
@@ -367,7 +465,7 @@ class WriteCommitted(ApiModel):
     effect_id: str
     replay: StrictBool
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     args: dict[str, ArgValue]
     committed_vt: VirtualMs
 
@@ -485,6 +583,13 @@ class GetOrderStatus(ApiModel):
     intent_id: Id
 
 
+class GetRefundStatus(ApiModel):
+    """Which refunds exist for an intent (0005, status; 0028). C1 only."""
+
+    api: ClassVar[ApiName] = ApiName.GET_REFUND_STATUS
+    intent_id: Id
+
+
 class GetReservationStatus(ApiModel):
     """Which reservations exist for an intent (0005, status). C1 only."""
 
@@ -508,7 +613,7 @@ class StatusAnswer(ApiModel):
 
     answer: Literal["status"] = "status"
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     effects: list[StatusEffect]
     as_of_vt: VirtualMs
 
@@ -525,6 +630,11 @@ REQUESTS: dict[ApiName, type[ApiModel]] = {
     ApiName.RESERVE_INVENTORY: ReserveInventory,
     ApiName.GET_ORDER_STATUS: GetOrderStatus,
     ApiName.GET_RESERVATION_STATUS: GetReservationStatus,
+    ApiName.GET_SALES_ORDER: GetSalesOrder,
+    ApiName.GET_PAYMENT: GetPayment,
+    ApiName.GET_REFUND_BALANCE: GetRefundBalance,
+    ApiName.SUBMIT_REFUND: SubmitRefund,
+    ApiName.GET_REFUND_STATUS: GetRefundStatus,
 }
 """The request model of each API call, for a transport that carries a name and a body."""
 

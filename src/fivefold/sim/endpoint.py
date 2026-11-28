@@ -40,9 +40,11 @@ from fivefold.domain.api import (
     ApprovalAnswer,
     GetApprovalStatus,
     GetOrderStatus,
+    GetRefundStatus,
     GetReservationStatus,
     ReserveInventory,
     SubmitPurchaseOrder,
+    SubmitRefund,
     WaitLimit,
     Write,
     WriteReceived,
@@ -52,7 +54,9 @@ from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Envelope, Handler, Reply
 from fivefold.sim.service import Simulator
 
-WRITES = frozenset({ApiName.SUBMIT_PURCHASE_ORDER, ApiName.RESERVE_INVENTORY})
+WRITES = frozenset(
+    {ApiName.SUBMIT_PURCHASE_ORDER, ApiName.RESERVE_INVENTORY, ApiName.SUBMIT_REFUND}
+)
 
 
 Served = Callable[[ApiName, object], None]
@@ -131,11 +135,15 @@ def endpoint(
     async def respond(request: Envelope, api: ApiName, parsed: BaseModel) -> BaseModel:
         method = getattr(simulator, str(api))
         caller = request.sender
-        if points is not None and isinstance(parsed, SubmitPurchaseOrder | ReserveInventory):
+        if points is not None and isinstance(
+            parsed, SubmitPurchaseOrder | ReserveInventory | SubmitRefund
+        ):
             delay = points.write_received(request)
             if delay is not None:
                 return await commit_late(parsed, caller, delay)
-        if points is not None and isinstance(parsed, GetOrderStatus | GetReservationStatus):
+        if points is not None and isinstance(
+            parsed, GetOrderStatus | GetReservationStatus | GetRefundStatus
+        ):
             shape = points.status_answer(request)
             if shape is not None:
                 shaped: BaseModel = method(
