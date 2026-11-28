@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fivefold-driver-openai-agents"
+version = "0.1.0"
+description = "Runs one FiveFold episode through the OpenAI Agents SDK (record 0027, Part 1)."
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = [
+    "openai-agents==0.26.0",
+    # B0 builds its tool schemas from FiveFold's own request models (domain/api.py).
+    "fivefold",
+]
+
+[dependency-groups]
+dev = [
+    "fivefold-metering-proxy",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff==0.17.5",
+    "types-pyyaml>=6.0.12",
+]
+
+[tool.uv.sources]
+fivefold = { path = "../../..", editable = true }
+fivefold-metering-proxy = { path = "../proxy", editable = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openai_agents_driver"]
+
+[tool.ruff]
+extend = "../../../pyproject.toml"
+src = ["src", "tests"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["fivefold", "openai_agents_driver"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["TID251"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
+markers = [
+    "pg: needs a PostgreSQL 16 server; set FIVEFOLD_ADMIN_DSN",
+]
