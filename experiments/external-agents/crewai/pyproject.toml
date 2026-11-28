@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fivefold-driver-crewai"
+version = "0.1.0"
+description = "FiveFold's driver for CrewAI (record 0027, Part 1)."
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+# The one SDK requirement. The driver also imports httpx and PyYAML, which CrewAI pins
+# through its own dependencies, and no FiveFold package: CrewAI 1.15.45 needs pydantic
+# below 2.13 and FiveFold needs 2.14.3 or later, so the two cannot share an environment.
+dependencies = [
+    "crewai==1.15.45",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fivefold_crewai"]
+
+# Same lint rules as the core package (0007). The driver reads no clock and no randomness.
+[tool.ruff]
+extend = "../../../pyproject.toml"
+src = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["TID251"]
