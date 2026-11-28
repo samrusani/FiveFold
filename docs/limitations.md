@@ -45,8 +45,6 @@ It depends on:
 - at C2, no change to the budget between a first attempt that never landed and its retry: a retry does not re-check the budget, so it can overdraw it (0005);
 - at C3, the destination's atomic check of the basis at commit (0005).
 
-Property 3 checks the cited quote's relevant fields for changes before commit, with checks for matching price and currency, meeting the quote's minimum quantity, and requiring an active quote deferred to [record 0025](adr/0025-order-terms-and-cited-quote.md).
-
 ### 4. Actually committed
 
 Authorized actions form an outbox. After a gateway crash, startup recovery returns them to it, and moves open attempts to OutcomeUnknown to resume their contract's recovery (0003). At weak contracts, G2 gives up liveness rather than safety (0004).
@@ -153,6 +151,7 @@ attempts and B1's unlimited retries. See [record 0020](adr/0020-dbos-baseline.md
 - Deterministic tests and the demos use a scripted model, which follows one fixed policy in every configuration (0008, amended by 0011 and 0015). Record 0006 fixes some expected outcomes; the rest come from the first reviewed deterministic run, and all are frozen before any live-model run (0006). They show what each configuration does under that policy. A live model can act differently, for example by calling B0's status tool at C1, which the scripted policy never does.
 - The scripted policy waits at most three times, each for no more than the scenario's `max_wait_ms` (0015). A lower limit can leave a slow approval unused.
 - A run is deterministic given its model's outputs (0009). A live run can be reproduced only from its cassette, which records every model call. A replay fails if a request differs from the recorded one, or if the run asks for more or fewer calls than the cassette holds ([spec](spec.md), Playback and branching).
+- A cassette replays on the commit that recorded it. Each study's README names that commit; a result's `code_version` gives only the package version. A later commit can change the model's requests, and a replay there then fails by design. For example, PR #145 added memory keys to the fact-key pattern in the B0 tool schemas, so current code no longer replays the first study's B0 cassettes. Replay that study at `ef2f404`, the commit its [README](../results/study/README.md) names.
 - Every model call takes `think_ms` of virtual time, 1,000 ms by default, however long the model really takes (0009). A slow model and a fast one see the same virtual timings.
 - A live run needs `FIVEFOLD_LIVE=1`, a spend cap in USD and a price file that prices the model. [Known limits](#known-limits) says what the cap and the token counts do not cover.
 

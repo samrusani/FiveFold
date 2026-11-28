@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import json
 import signal
 import socket
@@ -1422,3 +1423,29 @@ def test_stopping_answers_held_tool_calls(split: Split, monkeypatch: pytest.Monk
     finally:
         gateway.stop()
         simulator.stop()
+
+
+def test_the_quick_start_agent_places_one_order_in_g2(split: Split) -> None:
+    """The script `docs/your-own-agent.md` runs passes a no-fault G2 run at C2."""
+    path = ROOT / "scripts" / "split_example_agent.py"
+    spec = importlib.util.spec_from_file_location("split_example_agent", path)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    run = split.start("G2", [])
+    simulator = serve(SimulatorService(run, base_dsn=split.admin).app())
+    gateway = serve(GatewayService(run, base_dsn=split.admin, simulator_url=simulator.url).app())
+    try:
+        asyncio.run(asyncio.wait_for(script.main(f"{gateway.url}/mcp"), AGENT_S))
+        asyncio.run(
+            end_run(
+                run, admin_dsn=split.admin, simulator_url=simulator.url, gateway_url=gateway.url
+            )
+        )
+    finally:
+        gateway.stop()
+        simulator.stop()
+    evaluation = score_run(run, admin_dsn=split.admin)
+    assert str(evaluation.verdict) == "pass"
+    verdicts = {result.property: str(result.verdict) for result in evaluation.properties}
+    assert verdicts == {1: "pass", 2: "pass", 3: "pass", 4: "pass", 5: "pass"}

@@ -2,7 +2,7 @@
 
 Six milestones over roughly six weeks reach a public v0.1. The first is a one-week design freeze that the maintainer owns, because agent teams build fastest against fixed contracts. Six weeks is an estimate: review time limits the pace, not the number of agents.
 
-Status: M0 done, 14 Nov 2026. M1 and M2 done, 15 Nov 2026. M3 done but for T6's held-out set (viewer v1 is in, record 0012). M4 done (the [full study](report.md), [local pilot](report/pilot-ollama.md) and [API pilot](report/pilot-api.md) are available). M5 done, 18 Nov 2026, with the release of [FiveFold v0.1.0](https://github.com/samrusani/FiveFold/releases/tag/v0.1.0) and its [PyPI package](https://pypi.org/project/fivefold/0.1.0/). The [0.1.1 patch release](https://github.com/samrusani/FiveFold/releases/tag/v0.1.1) reached [PyPI](https://pypi.org/project/fivefold/0.1.1/) on 18 Nov 2026. The [0.1.2 patch release](https://github.com/samrusani/FiveFold/releases/tag/v0.1.2) reached [PyPI](https://pypi.org/project/fivefold/0.1.2/) on 18 Nov 2026. The [0.2.0a1 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a1) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a1/) on 22 Nov 2026. The [0.2.0a2 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a2) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a2/) on 23 Nov 2026. The [0.2.0a3 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a3) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a3/) on 24 Nov 2026. The [0.2.0a4 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a4) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a4/) on 24 Nov 2026. The [0.2.0 release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0) reached [PyPI](https://pypi.org/project/fivefold/0.2.0/) on 25 Nov 2026. The `0.1.0a1` pre-release was published on PyPI on 17 Nov 2026 from commit `56dc7c5`. Records 0015 and 0016 are accepted. The spec's admin API over HTTP, experimental branching and split topology are in too. Milestone contents follow decision record 0006.
+Status: M0 done, 14 Nov 2026. M1 and M2 done, 15 Nov 2026. M3 done but for T6's held-out set (viewer v1 is in, record 0012). M4 done (the [full study](report.md), [local pilot](report/pilot-ollama.md) and [API pilot](report/pilot-api.md) are available). M5 done, 18 Nov 2026, with the release of [FiveFold v0.1.0](https://github.com/samrusani/FiveFold/releases/tag/v0.1.0) and its [PyPI package](https://pypi.org/project/fivefold/0.1.0/). The [0.1.1 patch release](https://github.com/samrusani/FiveFold/releases/tag/v0.1.1) reached [PyPI](https://pypi.org/project/fivefold/0.1.1/) on 18 Nov 2026. The [0.1.2 patch release](https://github.com/samrusani/FiveFold/releases/tag/v0.1.2) reached [PyPI](https://pypi.org/project/fivefold/0.1.2/) on 18 Nov 2026. The [0.2.0a1 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a1) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a1/) on 22 Nov 2026. The [0.2.0a2 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a2) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a2/) on 23 Nov 2026. The [0.2.0a3 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a3) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a3/) on 24 Nov 2026. The [0.2.0a4 pre-release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0a4) reached [PyPI](https://pypi.org/project/fivefold/0.2.0a4/) on 24 Nov 2026. The [0.2.0 release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.0) reached [PyPI](https://pypi.org/project/fivefold/0.2.0/) on 25 Nov 2026. The [0.2.1 patch release](https://github.com/samrusani/FiveFold/releases/tag/v0.2.1) reached [PyPI](https://pypi.org/project/fivefold/0.2.1/) on 27 Nov 2026. The `0.1.0a1` pre-release was published on PyPI on 17 Nov 2026 from commit `56dc7c5`. Records 0015 and 0016 are accepted. The spec's admin API over HTTP, experimental branching and split topology are in too. Milestone contents follow decision record 0006.
 
 ## Roadmap
 
@@ -17,7 +17,25 @@ Status: M0 done, 14 Nov 2026. M1 and M2 done, 15 Nov 2026. M3 done but for T6's 
 
 Version 0.2.0 includes the scripted Temporal baseline B1 (record 0018), the scripted DBOS baseline B2 (record 0020) and the MCP lost-reply conformance test (record 0019).
 
-The [bounded TLA+ gateway model](adr/0021-tla-gateway-model.md) and [run shrinking](adr/0022-run-shrinking.md) first shipped in 0.2.0a3. CI and nightly workflows check the model. F8 runs on the dedicated memory scenario. Its scored runs use in-repo memory. The record also defines a separate optional AliceMemory exercise. Receipt export is planned for v0.3.
+The [bounded TLA+ gateway model](adr/0021-tla-gateway-model.md) and [run shrinking](adr/0022-run-shrinking.md) first shipped in 0.2.0a3. CI and nightly workflows check the model. F8 runs on the dedicated memory scenario. Its scored runs use in-repo memory. The record also defines a separate optional AliceMemory exercise.
+
+### Next releases
+
+1. Done: order terms are scored against the cited quote (record 0025),
+   and memory facts count in feasibility (record 0026, item 1). Records
+   0027 (the external evaluation) and 0028 (refunds) are accepted.
+2. Before the evaluation's pre-release, build items 2 to 4 of record
+   0026, the issue #171 fixes on the paths the runs use, and the refunds
+   family. Build the evaluation tooling: framework drivers, a recording
+   and metering proxy, preflights, the MCP server fixtures, prompt
+   caching and a runbook.
+3. Tag the pre-release `v0.3.0a1`. Run the parts that cost nothing: the
+   MCP servers and the local open-weight models. The paid parts run
+   after a dated amendment to record 0027 sets their budget.
+4. Review the results and evidence, then publish the preprint, write-up
+   and results site together.
+5. Add receipt export for v0.4 after the launch. It needs its own
+   accepted decision record.
 
 ## Teams
 
