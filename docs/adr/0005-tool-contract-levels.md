@@ -76,6 +76,11 @@ Let `S = max_hop_latency + commit_deadline`, the settle time.
 
 These are the same settle rules the evaluator uses for property 5 (0004). Retries are at least T apart, and T exceeds `max_hop_latency`, so a definitive rejection of a retry always settles the earlier attempts.
 
+**Amended on 28 Nov 2026 by [0026, item 2](0026-readings-from-the-v020-audit.md#2-forbidden-as-settlement-evidence-m5).**
+A `forbidden` rejection of a retry does not settle the earlier attempts. The
+destination answers it before it looks up the key. The evaluator also takes the
+lookup rule from the capabilities the destination recorded in `sim.run.capabilities`.
+
 ### Idempotency keys
 
 - Each action has one key: its action id. Every attempt of the action sends it (I4).
