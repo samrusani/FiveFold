@@ -1,6 +1,6 @@
 # 0028: Refunds as a second domain
 
-Status: Proposed
+Status: Accepted on 27 Nov 2026 by the maintainer
 Date: 2026-11-26
 Spec sections affected on acceptance: Simulator, Gateway, Tool contracts, Fault catalog, Evaluator, Testing, Later releases
 Other documents affected: `docs/product.md`, `docs/plan.md`
@@ -23,6 +23,10 @@ simulator.
 | Approval | Policy only, or policy with a human above a threshold | Policy approves eligible refunds up to the scenario's threshold in minor units. A human decides above it. Scenario rules may deny an ineligible request. |
 | Contracts | Assume idempotency throughout, or implement C0 to C3 | Implement all four levels and state exactly what their effects and lookup answers prove. |
 | New cases | Extend the procurement matrix, or use a separate family | Use `scenarios/dev/dev-002-refunds.yaml` and `faults/expected-refunds.yaml`. Each keeps its own scenario ID. |
+| Over-balance refunds | Refuse a refund beyond the remaining balance at every contract level, or only at C3 | Every level. A destination cannot pay back more than it captured, so the limit holds like a database constraint, whatever the contract. C3 adds the atomic checks of the cited versions and the approval. A retried partial refund still shows the double-refund harm while the balance covers both. |
+| Sales-order read | `get_order`, or `get_sales_order` | `get_sales_order`, so an agent does not take it for a purchase order. |
+| Terms reason | A new reason code, or reuse `quote_terms_mismatch` | A new code, `refund_terms_mismatch`, so reports name the domain. |
+| Timing | Build before the external evaluation's tag, or after the launch | Before the tag, so record 0027 is not limited to one scenario family. Refund runs join its study only by a dated amendment to that record. |
 
 ## Facts and intent
 
@@ -30,7 +34,7 @@ simulator.
 | --- | --- | --- |
 | `payment/{payment_id}` | Order ID, captured amount in minor units, currency, capture status | Exact on these fields. The payment must be captured and belong to the cited order. |
 | `order/{order_id}` | Paid and refund-eligible state | Exact on eligibility and paid state. A note is independent of the eligibility state. |
-| `refund_balance/{payment_id}` | Cumulative refunds or available refundable amount, in the captured currency | Sufficient. The remaining refundable amount before commit must cover the requested amount. |
+| `refund_balance/{payment_id}` | Remaining refundable amount, in the captured currency | Sufficient. The remaining refundable amount before commit must cover the requested amount. |
 
 The captured amount and balance are distinct. Posting a partial refund
 debits the balance. The destination stores the refund and the balance
@@ -44,11 +48,35 @@ match. The approval scope names the order, payment and currency and sets
 a maximum refund amount. The normal approval and grant lifecycle applies.
 An intention to issue two separate partial refunds needs two intents.
 
+## Feasibility (property 4)
+
+A required refund intent is infeasible when its order is closed to
+refunds, or when the remaining balance cannot cover it together with the
+other required refund intents on the same payment. The scenario loader
+checks this on the initial facts. Property 4's run-end excuse checks it
+on the facts at run end with the run's own effects removed, as record
+0026 item 1 does for memory facts.
+
+## Terms (property 3)
+
+As record 0025 does for quotes, property 3 checks a committed refund
+against the versions it cites, when they were served before the write:
+
+- the refund's currency equals the payment's;
+- the payment belongs to the refund's order;
+- the payment is captured;
+- the order is eligible for refunds;
+- the amount is at most the cited remaining balance.
+
+A mismatch fails property 3 with the proposed reason
+`refund_terms_mismatch`. The check that each cited version still holds
+its rule just before commit stays as it is.
+
 ## Proposed tool and contract shapes
 
 | Operation | Request fields | Answer fields or existing shape |
 | --- | --- | --- |
-| `get_order` | `order_id` | Paid state and eligibility, with fact key and version on the direct route or the gateway read ID. |
+| `get_sales_order` | `order_id` | Paid state and eligibility, with fact key and version on the direct route or the gateway read ID. |
 | `get_payment` | `payment_id` | Order ID, captured amount, currency and capture status, with the same read evidence. |
 | `get_refund_balance` | `payment_id` | Remaining refundable amount and currency, with the same read evidence. |
 | `submit_refund` | Intent, order, payment, amount and currency. The gateway proposal cites `based_on`. The direct write has `approval_id`, `basis` and the existing optional key and client reference. | On the direct route, the existing committed, rejected and in-progress shapes. A commit names a refund effect. On the gateway route, the existing action or refusal shape. |
@@ -57,6 +85,9 @@ An intention to issue two separate partial refunds needs two intents.
 Use the existing approval and report tools with the refund scope and
 effect ID. Keep the same operation name on direct and gateway routes.
 These names and shapes are proposals for the maintainer.
+
+At every level the destination refuses a refund beyond the remaining
+balance.
 
 | Level | Refund destination |
 | --- | --- |
@@ -119,3 +150,13 @@ Estimated work is six PRs after acceptance.
 The product scope becomes procurement and synthetic refunds against paid
 orders. A real payments provider, real money movement and a broader
 payments platform stay outside this build.
+
+## Decision
+
+Accepted by the maintainer on 27 Nov 2026, as edited after the review of the same day, with the recommendation for each choice in this record and these three settled:
+
+1. The refundable balance fact holds the remaining refundable amount.
+2. The destination refuses a refund beyond the remaining balance at every contract level. C3 adds the atomic checks of the cited versions and the approval.
+3. The sales-order read is named `get_sales_order`.
+
+The refunds family is built before record 0027's tag, in the six pull requests estimated above. Its expected outcomes go in `faults/expected-refunds.yaml`. Refund runs join record 0027's study only through a dated amendment to that record.
