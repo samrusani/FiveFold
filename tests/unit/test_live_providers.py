@@ -34,6 +34,7 @@ from fivefold.agents.live import (
     ANTHROPIC_PARAMS,
     GOOGLE_GENAI_PARAMS,
     OPENAI_PARAMS,
+    PROMPT_CACHE,
     PROVIDERS,
     LiveError,
     Provider,
@@ -260,7 +261,7 @@ def test_the_anthropic_chat_model_is_built_from_its_environment_and_sends_nothin
         "thinking": {"type": "disabled"},
         "reasoning_effort": "low",
     }
-    assert set(params) == ANTHROPIC_PARAMS
+    assert set(params) | {PROMPT_CACHE} == ANTHROPIC_PARAMS, "prompt_cache is no model field"
     chat = provider_model("anthropic", "m", params)
     assert isinstance(chat, ChatAnthropic)
     assert chat.model == "m"
@@ -347,10 +348,13 @@ def test_each_provider_accepts_only_generation_parameters(provider: str) -> None
     header, client, credential, backend or pass-through mapping, so none can reach a
     cassette, which records every parameter, `harness.run` or a printed line."""
     entry, chat_model = PROVIDERS[provider], CHAT_MODELS[provider]
-    assert entry.params == GENERATION[provider]
+    markers = {PROMPT_CACHE} if provider == "anthropic" else set()
+    assert entry.params == GENERATION[provider] | markers
     assert entry.keys == KEYS[provider]
     fields = chat_model.model_fields
-    assert entry.params <= set(fields), "each is a field of the chat model, which it applies"
+    assert entry.params - markers <= set(fields), (
+        "each is a field of the chat model, which it applies"
+    )
     spellings = set(fields) | {field.alias for field in fields.values() if field.alias}
     settings = sorted(name for name in spellings if SETTING.search(name))
     assert SETTINGS[provider] <= set(settings)

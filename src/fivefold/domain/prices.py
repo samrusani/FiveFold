@@ -13,10 +13,16 @@ always be enforced (`fivefold.agents.live`). A price file is YAML:
 
 - `price_date`: the day the prices were read, as a date.
 - `prices`: for each provider and model, the price in USD per million input tokens and per
-  million output tokens. A price is an exact decimal from 0 to 1,000,000,000 USD, with at
-  most 21 fractional places: an integer, a decimal
-  such as `0.15`, or either one quoted. Quote model names: YAML reads some unquoted names,
-  such as `1:30`, as numbers.
+  million output tokens. A model may also give `cache_read_usd_per_million_tokens`,
+  `cache_write_usd_per_million_tokens` and `cache_write_1h_usd_per_million_tokens`, the
+  prices of tokens the provider read from its prompt cache, wrote to it with the default
+  lifetime, and wrote to it with a one-hour lifetime. Each is optional.
+  The spend meter shows the flat cost, which prices every input token at the input
+  price, beside the cache-adjusted cost (`ModelPrice.cache_adjusted_cost_usd`).
+  A price is an exact decimal from 0 to
+  1,000,000,000 USD, with at most 21 fractional places: an integer, a decimal such as
+  `0.15`, or either one quoted. Quote model names: YAML reads some unquoted names, such as
+  `1:30`, as numbers.
 
 `prices/example.yaml` is the example the repository ships. The evaluator's report computes
 record 0004's cost metrics from the same format (`fivefold.evaluator.report`), so this
@@ -78,6 +84,12 @@ class ModelPrice(_PriceModel):
 
     input_usd_per_million_tokens: Usd
     output_usd_per_million_tokens: Usd
+    cache_read_usd_per_million_tokens: Usd | None = None
+    """What a million input tokens read from the provider's prompt cache cost."""
+    cache_write_usd_per_million_tokens: Usd | None = None
+    """What a million input tokens written to the cache with its default lifetime cost."""
+    cache_write_1h_usd_per_million_tokens: Usd | None = None
+    """What a million input tokens written to the cache for one hour cost."""
 
     @property
     def free(self) -> bool:
@@ -93,6 +105,61 @@ class ModelPrice(_PriceModel):
             + output_tokens * self.output_usd_per_million_tokens
         )
         return spent / MILLION
+
+    def cache_adjusted_cost_usd(
+        self,
+        input_tokens: int,
+        output_tokens: int,
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0,
+        cache_write_1h_tokens: int = 0,
+    ) -> Decimal:
+        """The cost of one model call in USD, exactly, with cache reads and writes at their
+        own prices.
+
+        `input_tokens` counts every input token, cache reads and writes included, as a
+        reply's usage reports it (`UsageMetadata`). `cache_write_tokens` counts all
+        writes, and `cache_write_1h_tokens` the part of them with a one-hour lifetime. A
+        read or write with no price in the file is priced at the input price, as the flat
+        cost prices it. A one-hour write with no price for it raises `ValueError`, since
+        no other price is right for it. With no cache tokens this equals `cost_usd`.
+        """
+        if min(cache_read_tokens, cache_write_tokens, cache_write_1h_tokens) < 0:
+            raise ValueError("cache token counts cannot be negative")
+        if cache_write_1h_tokens > cache_write_tokens:
+            raise ValueError("one-hour cache writes are part of the cache writes")
+        uncached = input_tokens - cache_read_tokens - cache_write_tokens
+        if uncached < 0:
+            raise ValueError(
+                f"cache reads and writes ({cache_read_tokens} and {cache_write_tokens}) exceed"
+                f" the input tokens ({input_tokens})"
+            )
+        if cache_write_1h_tokens and self.cache_write_1h_usd_per_million_tokens is None:
+            raise ValueError("the price file has no one-hour cache write price")
+        read_rate = _or(self.cache_read_usd_per_million_tokens, self.input_usd_per_million_tokens)
+        write_rate = _or(self.cache_write_usd_per_million_tokens, self.input_usd_per_million_tokens)
+        write_1h_rate = _or(self.cache_write_1h_usd_per_million_tokens, write_rate)
+        if output_tokens < 0 or input_tokens < 0:
+            raise ValueError(f"token counts cannot be negative: {input_tokens}, {output_tokens}")
+        spent = (
+            uncached * self.input_usd_per_million_tokens
+            + cache_read_tokens * read_rate
+            + (cache_write_tokens - cache_write_1h_tokens) * write_rate
+            + cache_write_1h_tokens * write_1h_rate
+            + output_tokens * self.output_usd_per_million_tokens
+        )
+        return spent / MILLION
+
+    def cache_rates_missing(self, cache_read_tokens: int, cache_write_tokens: int) -> bool:
+        """Whether a call with these cache tokens is priced partly at the input price
+        because the file lacks the read or write price."""
+        return (cache_read_tokens > 0 and self.cache_read_usd_per_million_tokens is None) or (
+            cache_write_tokens > 0 and self.cache_write_usd_per_million_tokens is None
+        )
+
+
+def _or(value: Decimal | None, default: Decimal) -> Decimal:
+    return default if value is None else value
 
 
 class PriceFile(_PriceModel):
@@ -174,7 +241,16 @@ def price_file_from_text(text: str, where: str = "the price file") -> PriceFile:
         raise PriceFileError(f"{where} is not a price file: {_one_line(error)}") from None
     for provider, models in priced.prices.items():
         for model, one in models.items():
-            for amount in (one.input_usd_per_million_tokens, one.output_usd_per_million_tokens):
+            amounts = (
+                one.input_usd_per_million_tokens,
+                one.output_usd_per_million_tokens,
+                one.cache_read_usd_per_million_tokens,
+                one.cache_write_usd_per_million_tokens,
+                one.cache_write_1h_usd_per_million_tokens,
+            )
+            for amount in amounts:
+                if amount is None:
+                    continue
                 exponent = amount.as_tuple().exponent
                 assert isinstance(exponent, int)  # ModelPrice already requires a finite Decimal.
                 if amount > MAX_FILE_PRICE or not -MAX_PRICE_PLACES <= exponent <= 9:
