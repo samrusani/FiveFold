@@ -93,7 +93,7 @@ def test_harness_gateway_and_simulator_functions_fix_their_search_path(
             " JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace"
             " WHERE n.nspname IN ('sim', 'gw', 'harness') ORDER BY n.nspname, p.proname"
         ).fetchall()
-    assert len(functions) == 26
+    assert len(functions) == 29
     assert [
         (schema, name)
         for schema, name, config in functions
