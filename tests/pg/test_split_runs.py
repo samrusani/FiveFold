@@ -43,6 +43,7 @@ from starlette.types import Message, Receive, Scope, Send
 from fivefold.agents.remote import HttpGatewayConnection, RemoteAgent, RunOver, run_remote_agent
 from fivefold.agents.worker import WorkerEnd
 from fivefold.domain.contracts import Contract
+from fivefold.domain.scenario import Scenario
 from fivefold.faults.plan import FaultInjector
 from fivefold.gateway.admin import GatewayAdmin
 from fivefold.gateway.admin_api import TOKEN_VARIABLE
@@ -57,6 +58,7 @@ from fivefold.harness.migrations import (
     registry_database,
 )
 from fivefold.harness.registry import forget
+from fivefold.harness.run import drain_window_ms
 from fivefold.harness.scheduler import HostScheduler
 from fivefold.harness.split import __main__ as split_main
 from fivefold.harness.split import lifecycle
@@ -1254,7 +1256,15 @@ def test_end_retries_cleanup_after_both_services_have_stopped(
             for service in (gateway, simulator):
                 assert httpx.get(f"{service.url}/health").json()["status"] == "stopped"
             monkeypatch.setattr(lifecycle, "drop_unlogged", original)
+            waits: list[int] = []
+
+            def window(scenario: Scenario) -> int:
+                waits.append(drain_window_ms(scenario))
+                return waits[-1]
+
+            monkeypatch.setattr(lifecycle, "drain_window_ms", window)
             stopped_at = asyncio.run(end())
+            assert waits == [], "a retry waited the drain window again after the services stopped"
             assert read_run(run.directory).ended
             with split.connect() as conn:
                 assert conn.execute("SELECT stopped_vt FROM harness.run_stop").fetchone() == (
