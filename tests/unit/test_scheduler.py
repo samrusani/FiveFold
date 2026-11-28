@@ -528,3 +528,14 @@ def test_settle_returns_only_once_every_real_wait_ended() -> None:
     run(main)
     assert order == ["short", "long"]
     assert active == [False, True, False]
+
+
+def test_a_removed_crash_listener_is_not_called_again() -> None:
+    scheduler = Scheduler()
+    seen: list[str] = []
+    scheduler.on_crash(seen.append)
+    scheduler.crash("a")
+    scheduler.remove_crash_listener(seen.append)
+    scheduler.remove_crash_listener(seen.append)
+    scheduler.crash("b")
+    assert seen == ["a"]

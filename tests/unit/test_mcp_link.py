@@ -481,3 +481,31 @@ def test_the_outbox_refuses_unencodable_agent_requests_without_sending(value: ob
 
     asyncio.run(asyncio.wait_for(send(), timeout=2))
     assert not rig.log.messages
+
+
+def test_a_finished_connection_does_not_react_to_later_crashes() -> None:
+    rig = Rig()
+    rig.go(lambda: rig.connect(calls=1))
+    assert rig.server_ended and not rig.scheduler.pending()
+    rig.scheduler.crash("agent-1")
+    rig.scheduler.crash("gateway")
+    assert not rig.scheduler.pending(), "a closed connection scheduled work for a crash"
+
+
+def test_a_connection_that_is_still_open_reacts_to_a_crash_and_then_lets_go() -> None:
+    rig = Rig()
+    link = Link(rig.scheduler, rig.transport, agent="agent-1", gateway="gateway")
+    rig.scheduler.crash("agent-1")
+    assert [t.label for t in rig.scheduler.pending()] == ["agent-1's connection ends"]
+    asyncio.run(rig.scheduler.run())
+    assert link.client_read.closed and link.server_read.closed
+    rig.scheduler.crash("agent-1")
+    assert not rig.scheduler.pending()
+
+
+def test_a_crash_after_many_connections_have_ended_schedules_nothing() -> None:
+    rig = Rig()
+    for _ in range(5):
+        rig.go(lambda: rig.connect(calls=1))
+    rig.scheduler.crash("agent-1")
+    assert not rig.scheduler.pending()
