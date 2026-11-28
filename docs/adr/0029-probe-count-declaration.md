@@ -1,6 +1,6 @@
 # 0029: A count declaration for probes of existing MCP servers
 
-Status: Proposed
+Status: Accepted on 28 Nov 2026 by the maintainer
 Date: 2026-11-28
 Spec sections affected on acceptance: MCP lost-reply conformance test (Later releases and Testing), and `docs/conformance.md`. Amends record 0019 and Part 3 of record 0027.
 
@@ -100,13 +100,15 @@ The `list_directory` argument `"."` and the `read_multiple_files` behaviour are 
 
 The report adds, per case, the rule name of the count declaration (or `reported` when the probe returned `count` itself). It still excludes raw arguments, keys, `text` and reply bodies.
 
-## Decision left for the maintainer
+## Decision
 
-1. Accept the optional `count` declaration with the rules `length` and `lines_equal`, or name other rules.
-2. Accept `matches` as count of at least 1, and the narrower validation of choice 4.
-3. Accept `env` as the stdio command for server environment, or ask for an `env` field.
-4. Accept isolation by namespaced name inside a fresh state file or directory per run.
-5. Confirm that the published definition of the durable effect for these servers names what the derived probe checks and what it does not.
+Accepted by the maintainer on 28 Nov 2026, with the recommendation for each of the five points:
+
+1. The optional count declaration, with the rules `length` and `lines_equal`.
+2. `matches` is true when the count is at least 1, with the narrower validation of choice 4.
+3. Server environment goes through `env` as the stdio command; there is no new field.
+4. Isolation by namespaced names inside a fresh state file or directory per run.
+5. The published definition of the durable effect for these servers names what the derived probe checks: that the effect exists and how many times, not its contents.
 
 ## Alternatives considered
 
