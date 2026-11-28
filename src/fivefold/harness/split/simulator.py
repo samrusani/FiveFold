@@ -52,6 +52,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import psycopg
 from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.requests import ClientDisconnect, Request
@@ -278,13 +279,18 @@ class SimulatorService:
         self, request: Request, hop: Hop, caller: str, receiver: str, call: str, body: object
     ) -> Envelope | None:
         """The arrived request, as logged: the gateway logged its own as it sent it; the
-        agent's is logged now. None for a seq that names no unanswered gateway request."""
+        agent's is logged now. None for a seq that names no unanswered gateway request, or
+        whose logged body is not the one that came over the wire."""
         serving = self.serving
         header = request.headers.get(SEQ_HEADER)
         if hop == "gw_sim" and header is not None:
             try:
-                found = logged_message(serving.opened.conn, int(header))
-            except ValueError:
+                found = logged_message(
+                    serving.opened.conn,
+                    int(header),
+                    body_text=json.dumps(body, allow_nan=False, ensure_ascii=False),
+                )
+            except (ValueError, RecursionError, psycopg.DataError):
                 return None
             if found is None:
                 return None
