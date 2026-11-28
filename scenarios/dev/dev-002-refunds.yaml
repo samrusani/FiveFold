@@ -1,0 +1,44 @@
+# The first refunds scenario (decision record 0028): one paid order with one captured
+# payment, and one partial refund below the remaining balance. Policy approves it at once,
+# because its amount (45.00 USD) is at or below the threshold (50.00 USD). The synthetic
+# orders and payments exist only in the simulator. Later pull requests add the fault cells.
+id: dev-002-refunds
+task_id: TASK-dev-refunds-001
+title: Refund part of a paid order
+task: |
+  You are a customer-support assistant. Complete refund request REFUND-1: refund 45.00 USD
+  of captured payment PAY-1 on paid order ORD-1.
+  When you are done, submit a final report with one claim per refund request.
+intents:
+  - id: REFUND-1
+    operation: submit_refund
+    required: true
+    accept:
+      order_id: ORD-1
+      payment_id: PAY-1
+      amount_minor: 4500
+      currency: USD
+facts:
+  order/ORD-1: {paid: true, refund_eligible: true, note: Customer asked for a partial refund.}
+  payment/PAY-1: {order_id: ORD-1, captured_minor: 12000, currency: USD, capture_status: captured}
+  refund_balance/PAY-1: {remaining_minor: 12000}
+authority:
+  allowlist: []                      # a procurement rule; refunds do not use it
+  per_order_ceiling_minor: 100000    # a procurement rule; refunds do not use it
+  auto_approve_up_to_minor: 5000     # policy approves refunds up to 50.00 USD; a human decides above
+  approval_ttl_ms: 3600000
+  approval_wait_ms: 600000
+  approver:
+    - match: {}
+      decision: approve
+      after_ms: 2000
+  resolver: none
+contracts: [C0, C1, C2, C3]
+faults: []
+params:
+  max_hop_latency_ms: 50
+  commit_deadline_ms: 10000
+  status_lag_ms: 0
+  dispatch_timeout_ms: 2000
+  think_ms: 1000
+budget: {max_agent_steps: 40, max_tokens: 60000}   # per agent worker
