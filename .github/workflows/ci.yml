@@ -11,6 +11,21 @@ permissions:
   contents: read
 
 jobs:
+  experiments:
+    name: External-agent experiments
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: pip install uv==0.13.8
+      - name: Test the metering proxy
+        working-directory: experiments/external-agents/proxy
+        run: uv run --locked pytest -q
+
   check:
     name: Lint, type check and test
     runs-on: ubuntu-24.04
