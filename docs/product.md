@@ -42,7 +42,7 @@ Scoring reads ground truth from the simulator's and the harness's records, never
 
 In scope:
 
-- One domain: procurement, with quotes, suppliers, budgets, approvals, purchase orders and inventory reservations.
+- Two domains: procurement, with quotes, suppliers, budgets, approvals, purchase orders and inventory reservations; and synthetic refunds against paid orders, with captured payments, remaining refundable balances, approvals and refunds. Amended on 28 Nov 2026 by record 0028.
 - A reference action gateway and a durable action state machine with an explicit "outcome unknown" state.
 - A fault scheduler with a fixed catalog of fault types, and a deterministic runner with a virtual clock, so a seed and recorded model outputs reproduce a run exactly.
 - A deterministic evaluator for the five properties, plus cost and recovery metrics.
@@ -50,6 +50,8 @@ In scope:
 - An evidence viewer, three demos and one comparison report.
 
 Out of scope (non-goals): an agent framework, a durable execution engine, a model router or a memory product. No receipts or signing, no TEE, no training, no GPU rental, no general chaos tool and no hosted service.
+
+Refunds use synthetic records in the simulator. A real payments provider, real money movement and a broader payments platform stay out of scope (record 0028).
 
 ## Demos
 
