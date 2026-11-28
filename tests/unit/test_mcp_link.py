@@ -457,7 +457,11 @@ def test_f4_the_agent_gets_its_own_answer_when_the_copy_is_answered_first() -> N
     ], "the copy's answer went first, and only the agent's own answer reached it"
 
 
-@pytest.mark.parametrize("value", ["before\u0000after", object()], ids=["nul", "unknown_type"])
+@pytest.mark.parametrize(
+    "value",
+    ["before\u0000after", object(), float("nan"), [float("inf")], {"k": {"j": float("-inf")}}],
+    ids=["nul", "unknown_type", "nan", "infinity_in_list", "neg_infinity_nested"],
+)
 def test_the_outbox_refuses_unencodable_agent_requests_without_sending(value: object) -> None:
     rig = Rig()
     link = Link(rig.scheduler, rig.transport, agent="agent-1", gateway="gateway")

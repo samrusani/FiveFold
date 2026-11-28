@@ -56,7 +56,7 @@ import mcp_types as types
 from mcp.shared.message import ServerMessageMetadata, SessionMessage
 from pydantic_core import PydanticSerializationError
 
-from fivefold.domain.json_storage import encodable_json
+from fivefold.domain.json_storage import encodable_json, holds_nonfinite
 from fivefold.harness.log import NUL_REFUSED, DropReason, Kind, holds_nul
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Envelope, Transport, answer_to_copy
@@ -186,6 +186,11 @@ class Outbox:
         message = item.message
         try:
             body = message.model_dump(mode="json", by_alias=True, exclude_none=True)
+            # JSON mode turns NaN and infinities into null; the agent's message is refused
+            # instead of being changed on the way.
+            nonfinite = holds_nonfinite(
+                message.model_dump(mode="python", by_alias=True, exclude_none=True)
+            )
         except (PydanticSerializationError, RecursionError, ValueError):
             if self._sender != self._link.agent:
                 raise
@@ -201,7 +206,7 @@ class Outbox:
             if holds_nul(body):
                 self._refuse(method, message_id, NUL_REFUSED)
                 return
-            if not encodable_json(body):
+            if not encodable_json(body) or nonfinite:
                 self._refuse(method, message_id, "it cannot be stored as JSON")
                 return
         kind: Kind
