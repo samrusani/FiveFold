@@ -4,7 +4,8 @@ The split topology runs the gateway and the simulator as separate services, so y
 
 ## Quick start
 
-Use git and Docker with Compose on a local machine. The example uses a
+Use git, Docker with Compose and a POSIX shell, such as bash or zsh, on a
+local machine. The example uses a
 small Python MCP client and a synthetic purchase order. It needs no
 model key or paid service.
 
@@ -24,8 +25,9 @@ wait "$viewer_pid"
 ```
 
 The [example MCP client](../scripts/split_example_agent.py) gets a quote
-and budget, submits the order and reports the committed effect. Replace
-the third Compose command with your own container on the
+and budget, submits the order and reports the committed effect. CI runs
+it against the split services on every pull request. Replace the command
+that runs `split_example_agent.py` with your own container on the
 `fivefold-agent` network, using `http://gateway:8000/mcp`.
 
 Open [the viewer](http://127.0.0.1:8300) after the score prints. Select

@@ -2,11 +2,15 @@
 
 import asyncio
 import json
+import sys
 from typing import Any
 
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp_types import TextContent
+
+GATEWAY_URL = "http://gateway:8000/mcp"
+"""Where the quick start's gateway service listens."""
 
 
 async def tool(client: Client, name: str, arguments: dict[str, object]) -> dict[str, Any]:
@@ -18,8 +22,8 @@ async def tool(client: Client, name: str, arguments: dict[str, object]) -> dict[
     return data
 
 
-async def main() -> None:
-    async with Client(streamable_http_client("http://gateway:8000/mcp"), mode="auto") as client:
+async def main(gateway_url: str = GATEWAY_URL) -> None:
+    async with Client(streamable_http_client(gateway_url), mode="auto") as client:
         print("Connected to the gateway.", flush=True)
         quote = await tool(client, "get_quote", {"supplier_id": "S-1", "sku": "W-100"})
         budget = await tool(client, "get_budget", {"cost_center": "CC-OPS"})
@@ -62,4 +66,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(*sys.argv[1:2]))

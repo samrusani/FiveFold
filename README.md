@@ -12,8 +12,9 @@ FiveFold is an open-source test suite for that gap. It runs AI agents through a 
 
 [Get a scored run with your own agent](docs/your-own-agent.md#quick-start).
 The Docker walkthrough took **3 min 54 s** in a clean-client run, from
-checkout to a score in the viewer. It includes a small MCP client and
-uses no model key.
+checkout to a score in the viewer. Most of that was building the images;
+with them built, the same path took 49 s. It includes a small MCP client
+and uses no model key.
 
 Watch the 3.5-minute overview, narrated and captioned:
 
