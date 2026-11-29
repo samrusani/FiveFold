@@ -521,12 +521,13 @@ def test_an_active_write_key_rejects_a_different_binding(
     if not in_flight:
         _committed(sim.commit_received(received.received_seq, vt=2))
 
-    request = {
+    changed_requests: dict[str, SubmitPurchaseOrder | ReserveInventory] = {
         "caller": order,
         "operation": _reservation(intent_id=order.intent_id, idempotency_key=order.idempotency_key),
         "intent": _order(intent_id="REQ-9"),
         "args": _order(quantity=1),
-    }[changed]
+    }
+    request = changed_requests[changed]
     caller = "agent-2" if changed == "caller" else GW
     rejected = _rejected(sim.receive_write(request, caller=caller, vt=3))
     assert rejected.reason == "idempotency_key_conflict"
