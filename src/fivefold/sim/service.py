@@ -18,7 +18,7 @@ Use a simulator from one thread at a time, as the deterministic scheduler does (
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from types import TracebackType
 
@@ -28,6 +28,7 @@ from pydantic import JsonValue, ValidationError
 
 from fivefold.domain.api import (
     SCOPE_MODELS,
+    AnyOperation,
     ApprovalAnswer,
     CheckName,
     FactRead,
@@ -37,16 +38,22 @@ from fivefold.domain.api import (
     GetInventory,
     GetMemory,
     GetOrderStatus,
+    GetPayment,
     GetQuote,
+    GetRefundBalance,
+    GetRefundStatus,
     GetReservationStatus,
+    GetSalesOrder,
     ListSuppliers,
     Refusal,
     RefusalReason,
     RequestApproval,
+    RequestRefundApproval,
     ReserveInventory,
     StatusAnswer,
     StatusEffect,
     SubmitPurchaseOrder,
+    SubmitRefund,
     Write,
     WriteAborted,
     WriteAnswer,
@@ -65,8 +72,23 @@ from fivefold.domain.authority import (
 )
 from fivefold.domain.contracts import Capability, ContractParams
 from fivefold.domain.memory import Memory
+from fivefold.domain.refunds import (
+    RefundDependencyCheck,
+    RefundOperation,
+    balance_covers,
+    check_refund_basis,
+    is_refund_fact_key,
+    order_key,
+    payment_key,
+    refund_balance_key,
+    refund_consequence,
+    refund_consequence_key,
+    refund_fact_kind,
+    refund_scope_mismatches,
+)
 from fivefold.domain.rules import (
     SUPPLIERS_KEY,
+    DependencyCheck,
     FactKind,
     Operation,
     budget_key,
@@ -78,7 +100,7 @@ from fivefold.domain.rules import (
     memory_key,
     quote_key,
 )
-from fivefold.domain.scenario import FACT_MODELS, Authority, Scenario
+from fivefold.domain.scenario import FACT_MODELS, REFUND_FACT_MODELS, Authority, Scenario
 from fivefold.sim.config import SimConfig
 from fivefold.sim.ledger import (
     ApprovalRow,
@@ -154,7 +176,11 @@ def _check_name(name: str, what: str) -> None:
 
 def supplier_directory(scenario: Scenario) -> JsonObject:
     """The `suppliers` fact: every supplier with a quote or on the allowlist, in id order."""
-    quoted = {key.split("/")[1] for key in scenario.facts if fact_kind(key) is FactKind.QUOTE}
+    quoted = {
+        key.split("/")[1]
+        for key in scenario.facts
+        if not is_refund_fact_key(key) and fact_kind(key) is FactKind.QUOTE
+    }
     allowlist = set(scenario.authority.allowlist)
     entries: list[JsonValue] = [
         {"supplier_id": supplier_id, "allowlisted": supplier_id in allowlist}
@@ -313,6 +339,22 @@ class Simulator:
         """Serve a sku's stock in a warehouse."""
         return self._read(inventory_key(request.warehouse_id, request.sku), caller=caller, vt=vt)
 
+    def get_sales_order(
+        self, request: GetSalesOrder, *, caller: str, vt: int
+    ) -> FactRead | Refusal:
+        """Serve a sales order's paid and refund-eligible state (0028)."""
+        return self._read(order_key(request.order_id), caller=caller, vt=vt)
+
+    def get_payment(self, request: GetPayment, *, caller: str, vt: int) -> FactRead | Refusal:
+        """Serve a captured payment (0028)."""
+        return self._read(payment_key(request.payment_id), caller=caller, vt=vt)
+
+    def get_refund_balance(
+        self, request: GetRefundBalance, *, caller: str, vt: int
+    ) -> FactRead | Refusal:
+        """Serve a payment's remaining refundable amount (0028)."""
+        return self._read(refund_balance_key(request.payment_id), caller=caller, vt=vt)
+
     def _read(self, key: str, *, caller: str, vt: int) -> FactRead | Refusal:
         """Serve a fact's latest version, and log the read with its caller (0004)."""
         if not self._allowed(caller):
@@ -329,7 +371,7 @@ class Simulator:
     # Approvals -------------------------------------------------------------------------
 
     def request_approval(
-        self, request: RequestApproval, *, caller: str, vt: int
+        self, request: RequestApproval | RequestRefundApproval, *, caller: str, vt: int
     ) -> ApprovalAnswer | Refusal:
         """File an approval request, which policy decides at once or queues (0002, rule 6).
 
@@ -357,7 +399,10 @@ class Simulator:
                 requested_seq=seq,
             )
             ledger.add_approval_event(seq, approval_id, "requested", caller)
-            decision = self.authority.policy_decision(request.operation, scope)
+            if isinstance(request, RequestRefundApproval):
+                decision = self.authority.refund_policy_decision(scope)
+            else:
+                decision = self.authority.policy_decision(request.operation, scope)
             if decision is not PolicyDecision.QUEUE:
                 self._decide(ledger, approval_id, Decision(decision.value), actor=POLICY_ACTOR)
             return self._approval_answer(self._approval(ledger, approval_id), vt)
@@ -424,6 +469,14 @@ class Simulator:
 
     def reserve_inventory(self, request: ReserveInventory, *, caller: str, vt: int) -> WriteAnswer:
         """Receive a reservation and commit it at once, in one transaction."""
+        return self._submit(request, caller=caller, vt=vt)
+
+    def submit_refund(self, request: SubmitRefund, *, caller: str, vt: int) -> WriteAnswer:
+        """Receive a refund and commit it at once, in one transaction (0028).
+
+        A refund above the payment's remaining balance is rejected with
+        `insufficient_balance` at every contract level.
+        """
         return self._submit(request, caller=caller, vt=vt)
 
     def receive_write(
@@ -528,10 +581,21 @@ class Simulator:
         flight, any other write with its key got `in_progress`, so no effect can have
         stored the key since. The unique index on `sim.effect.idempotency_key` still
         enforces this inside the commit transaction: a late duplicate fails the
-        transaction instead of creating a second effect. At C3 the preconditions come
-        next. Then the write commits: one effect, and its consequence as a new version of
-        the budget or the stock.
+        transaction instead of creating a second effect. A refund must fit the remaining
+        balance. C3 also checks the preconditions. Then the write commits one effect and
+        its consequence as a new version of the budget, stock or balance.
         """
+        refund = write.operation is RefundOperation.SUBMIT_REFUND
+        target = (
+            refund_consequence_key(write.args)
+            if refund
+            else consequence_key(Operation(write.operation), write.args)
+        )
+        current = ledger.latest_fact(target)
+        if refund and current is not None and not balance_covers(write.args, current[1]):
+            return self._reject(
+                ledger, write, WriteRejected(reason=WriteRejectReason.INSUFFICIENT_BALANCE)
+            )
         if self.config.has(Capability.CONDITIONAL_WRITE):
             failed = self._preconditions(ledger, write)
             if failed:
@@ -539,24 +603,29 @@ class Simulator:
                     reason=WriteRejectReason.PRECONDITION_FAILED, failed_checks=failed
                 )
                 return self._reject(ledger, write, rejection)
-        target = consequence_key(write.operation, write.args)
-        current = ledger.latest_fact(target)
         if current is None:
             rejection = WriteRejected(
                 reason=WriteRejectReason.UNKNOWN_FACT, detail=f"no fact {target}"
             )
             return self._reject(ledger, write, rejection)
         seq = ledger.event("write_committed", write.caller, write.intent_id)
-        if write.operation is Operation.SUBMIT_PURCHASE_ORDER:
+        if refund:
+            effect_id = f"RF-{ledger.next_number('rf'):04d}"
+        elif write.operation is Operation.SUBMIT_PURCHASE_ORDER:
             effect_id = f"PO-{ledger.next_number('po'):04d}"
         else:
             effect_id = f"RS-{ledger.next_number('rs'):04d}"
         ledger.insert_effect(effect_id, write, commit_seq=seq)
         version, value = current
+        # The effect and the balance's next version, its ledger entry, are one transaction.
         ledger.add_fact_version(
             target,
             version + 1,
-            consequence(write.operation, write.args, value),
+            (
+                refund_consequence(write.args, value)
+                if refund
+                else consequence(Operation(write.operation), write.args, value)
+            ),
             seq,
             cause="effect",
             effect_id=effect_id,
@@ -591,14 +660,7 @@ class Simulator:
             status = approval.status_at(ledger.vt)
             if status is not ApprovalStatus.APPROVED:
                 failed.append(FailedCheck(check=_STATUS_CHECKS[status]))
-            mismatched = scope_mismatches(
-                approval_intent_id=approval.intent_id,
-                approval_operation=approval.operation,
-                scope=approval.scope,
-                intent_id=write.intent_id,
-                operation=write.operation,
-                args=write.args,
-            )
+            mismatched = self._scope_mismatches(approval, write)
             if mismatched:
                 failed.append(
                     FailedCheck(
@@ -610,9 +672,18 @@ class Simulator:
                     FailedCheck(check=CheckName.APPROVAL_USED, effect_id=approval.effect_id)
                 )
         history = History(ledger, write.received_seq)
-        for check in check_basis(
-            write.operation, write.args, write.basis, history, memory_enabled=self._memory_enabled
-        ):
+        checks: Sequence[DependencyCheck | RefundDependencyCheck]
+        if write.operation is RefundOperation.SUBMIT_REFUND:
+            checks = check_refund_basis(write.args, write.basis, history)
+        else:
+            checks = check_basis(
+                Operation(write.operation),
+                write.args,
+                write.basis,
+                history,
+                memory_enabled=self._memory_enabled,
+            )
+        for check in checks:
             if check.failure is not None:
                 failed.append(
                     FailedCheck(
@@ -624,6 +695,30 @@ class Simulator:
                     )
                 )
         return failed
+
+    @staticmethod
+    def _scope_mismatches(approval: ApprovalRow, write: WriteRow) -> tuple[str, ...]:
+        """The scope fields a write breaks. A refund and a procurement approval never match."""
+        if isinstance(approval.operation, RefundOperation) and isinstance(
+            write.operation, RefundOperation
+        ):
+            return refund_scope_mismatches(
+                approval_intent_id=approval.intent_id,
+                scope=approval.scope,
+                intent_id=write.intent_id,
+                args=write.args,
+            )
+        if isinstance(approval.operation, Operation) and isinstance(write.operation, Operation):
+            return scope_mismatches(
+                approval_intent_id=approval.intent_id,
+                approval_operation=approval.operation,
+                scope=approval.scope,
+                intent_id=write.intent_id,
+                operation=write.operation,
+                args=write.args,
+            )
+        broken = ["intent_id"] if write.intent_id != approval.intent_id else []
+        return tuple([*broken, "operation"])
 
     @staticmethod
     def _reject(ledger: Ledger, write: WriteRow, rejection: WriteRejected) -> WriteRejected:
@@ -691,9 +786,30 @@ class Simulator:
             contract_violation=contract_violation,
         )
 
+    def get_refund_status(
+        self,
+        request: GetRefundStatus,
+        *,
+        caller: str,
+        vt: int,
+        as_of_vt: int | None = None,
+        reflect_vt: int | None = None,
+        contract_violation: bool = False,
+    ) -> StatusAnswer | Refusal:
+        """Which refunds exist for an intent (`_status` explains the options; 0028)."""
+        return self._status(
+            RefundOperation.SUBMIT_REFUND,
+            request.intent_id,
+            caller=caller,
+            vt=vt,
+            as_of_vt=as_of_vt,
+            reflect_vt=reflect_vt,
+            contract_violation=contract_violation,
+        )
+
     def _status(
         self,
-        operation: Operation,
+        operation: AnyOperation,
         intent_id: str,
         *,
         caller: str,
@@ -804,11 +920,15 @@ class Control:
         """
         _check_name(actor, "an actor")
         try:
-            kind = fact_kind(key)
+            if is_refund_fact_key(key):
+                model = REFUND_FACT_MODELS[refund_fact_kind(key)]
+            else:
+                kind = fact_kind(key)
+                if kind is FactKind.SUPPLIERS:
+                    raise ControlError("the supplier directory never changes")
+                model = FACT_MODELS[kind]
         except ValueError as error:
             raise ControlError(str(error)) from error
-        if kind is FactKind.SUPPLIERS:
-            raise ControlError("the supplier directory never changes")
         if not changes:
             raise ControlError("a change names at least one field")
         with self._sim._transaction(vt) as ledger:
@@ -822,7 +942,7 @@ class Control:
             value: JsonObject = dict(current)
             value.update(changes)
             try:
-                FACT_MODELS[kind].model_validate(value)
+                model.model_validate(value)
             except ValidationError as error:
                 raise ControlError(f"the change breaks fact {key}: {error}") from error
             if value == current:

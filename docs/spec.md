@@ -267,6 +267,11 @@ Detail: 0005.
 | C2 | idempotency_key |
 | C3 | idempotency_key, conditional_write |
 
+Amended on 29 Nov 2026 by [record 0028](adr/0028-refunds-domain.md). At
+C0 through C3, an amount above the payment's remaining balance returns
+`rejected` with reason `insufficient_balance` and no failed checks. The
+simulator records the rejected write. The balance stays the same.
+
 Destination parameters, in virtual ms: `max_hop_latency` 50, `commit_deadline` (D) 10,000 and `status_lag` (L) 0. Gateway settings: `dispatch_timeout` (T) 2,000; retry backoff from T, doubling, capped at 8 × T; 5 attempts at most; status probes every 1,000, at most 20; `tool_wait_ms` 2,500; approval polling every 500. Scenarios can override any value, except that `max_wait_ms` cannot exceed 60,000 ms. The settle time is `S = max_hop_latency + D`.
 
 | Level | What G2 does after a lost reply |

@@ -525,7 +525,20 @@ def test_the_procurement_tool_schemas_are_byte_identical_to_4af648d() -> None:
         tool.name: {"d": tool.description, "schema": tool.input_schema()}
         for tool in (*G_TOOLS, G_MEMORY_TOOL)
     }
-    requests = {name.value: model.model_json_schema() for name, model in api.REQUESTS.items()}
+    # The refund calls (0028) are new names. The hash covers the 11 calls that existed.
+    refund_calls = {
+        api.ApiName.GET_SALES_ORDER,
+        api.ApiName.GET_PAYMENT,
+        api.ApiName.GET_REFUND_BALANCE,
+        api.ApiName.SUBMIT_REFUND,
+        api.ApiName.GET_REFUND_STATUS,
+    }
+    requests = {
+        name.value: model.model_json_schema()
+        for name, model in api.REQUESTS.items()
+        if name not in refund_calls
+    }
+    assert len(requests) == 11
     assert _canonical_hash(b0) == "6551a00cd1610fbc5449aaa5c1b470e14aafa75738a8c6604d5306c2aa584061"
     assert _canonical_hash(gateway) == (
         "414fdc85c98f8742d8c1665a6d0ebb565839b8ae01af8849330374ef94c35790"

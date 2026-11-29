@@ -17,8 +17,9 @@ from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
 from pydantic import JsonValue
 
+from fivefold.domain.api import ALL_BUSINESS_ARGS, AnyOperation, parse_operation
 from fivefold.domain.authority import ApprovalStatus, Decision, approval_status_at
-from fivefold.domain.rules import BUSINESS_ARGS, FactValue, Operation
+from fivefold.domain.rules import FactValue
 
 Connection = psycopg.Connection[TupleRow]
 Row = tuple[Any, ...]
@@ -47,12 +48,13 @@ EventKind = Literal[
 
 WriteState = Literal["received", "committed", "replayed", "in_progress", "rejected", "aborted"]
 StoredStatus = Literal["pending", "approved", "denied", "revoked"]
-Counter = Literal["po", "rs", "apr"]
+Counter = Literal["po", "rs", "apr", "rf"]
 
 _NEXT_NUMBER: dict[Counter, LiteralString] = {
     "po": "UPDATE sim.run SET last_po_no = last_po_no + 1 RETURNING last_po_no",
     "rs": "UPDATE sim.run SET last_rs_no = last_rs_no + 1 RETURNING last_rs_no",
     "apr": "UPDATE sim.run SET last_apr_no = last_apr_no + 1 RETURNING last_apr_no",
+    "rf": "UPDATE sim.run SET last_rf_no = last_rf_no + 1 RETURNING last_rf_no",
 }
 
 _APPROVAL: LiteralString = (
@@ -91,10 +93,10 @@ def args_of(value: object) -> Args:
     return cast(Args, loaded)
 
 
-def business_args_of(operation: Operation, value: object) -> Args:
-    """An operation's business arguments, in record 0001's order."""
+def business_args_of(operation: AnyOperation, value: object) -> Args:
+    """An operation's business arguments, in record 0001's order (0028 for refunds)."""
     loaded = args_of(value)
-    names = BUSINESS_ARGS[operation]
+    names = ALL_BUSINESS_ARGS[operation]
     if set(loaded) != set(names):
         raise LedgerError(f"{operation} takes the arguments {names}, not {sorted(loaded)}")
     return {name: loaded[name] for name in names}
@@ -115,7 +117,7 @@ class ApprovalRow:
 
     approval_id: str
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     scope: Args
     client_request_key: str | None
     requester: str
@@ -153,7 +155,7 @@ class WriteRow:
     received_seq: int
     received_vt: int
     caller: str
-    operation: Operation
+    operation: AnyOperation
     intent_id: str
     approval_id: str
     args: Args
@@ -175,7 +177,7 @@ class NewWrite:
 
     received_seq: int
     caller: str
-    operation: Operation
+    operation: AnyOperation
     intent_id: str
     approval_id: str
     args: Args
@@ -193,7 +195,7 @@ class EffectRow:
 
     effect_id: str
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     args: Args
     approval_id: str
     basis: dict[str, int]
@@ -208,7 +210,7 @@ def _approval(row: Row) -> ApprovalRow:
     return ApprovalRow(
         approval_id=str(row[0]),
         intent_id=str(row[1]),
-        operation=Operation(row[2]),
+        operation=parse_operation(row[2]),
         scope=args_of(row[3]),
         client_request_key=row[4],
         requester=str(row[5]),
@@ -231,10 +233,10 @@ def _write(row: Row) -> WriteRow:
         received_seq=int(row[0]),
         received_vt=int(row[1]),
         caller=str(row[2]),
-        operation=Operation(row[3]),
+        operation=parse_operation(row[3]),
         intent_id=str(row[4]),
         approval_id=str(row[5]),
-        args=business_args_of(Operation(row[3]), row[6]),
+        args=business_args_of(parse_operation(row[3]), row[6]),
         basis=basis_of(row[7]),
         idempotency_key=row[8],
         key_honoured=bool(row[9]),
@@ -252,8 +254,8 @@ def _effect(row: Row) -> EffectRow:
     return EffectRow(
         effect_id=str(row[0]),
         intent_id=str(row[1]),
-        operation=Operation(row[2]),
-        args=business_args_of(Operation(row[2]), row[3]),
+        operation=parse_operation(row[2]),
+        args=business_args_of(parse_operation(row[2]), row[3]),
         approval_id=str(row[4]),
         basis=basis_of(row[5]),
         idempotency_key=row[6],
@@ -371,7 +373,7 @@ class Ledger:
         approval_id: str,
         *,
         intent_id: str,
-        operation: Operation,
+        operation: AnyOperation,
         scope: Mapping[str, object],
         client_request_key: str | None,
         requester: str,
@@ -532,7 +534,9 @@ class Ledger:
         ).fetchone()
         return None if row is None else _effect(row)
 
-    def effects_for(self, intent_id: str, operation: Operation, up_to_vt: int) -> list[EffectRow]:
+    def effects_for(
+        self, intent_id: str, operation: AnyOperation, up_to_vt: int
+    ) -> list[EffectRow]:
         """Effects of one intent and operation committed at or before `up_to_vt`."""
         rows = self._conn.execute(
             _EFFECT + " WHERE intent_id = %s AND operation = %s AND committed_vt <= %s"
