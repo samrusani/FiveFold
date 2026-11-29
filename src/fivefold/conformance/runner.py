@@ -28,6 +28,7 @@ from fivefold.conformance.fixture import (
     Probe,
     Stdio,
     Tool,
+    derive,
     render,
 )
 from fivefold.harness.clock import wall_ms, within
@@ -61,6 +62,7 @@ class Evidence:
     count_before_retry: int | None = None
     settled_count: int | None = None
     caller_wait_ms: int | None = None
+    count_rule: str = "reported"
     events: list[str] = field(default_factory=list)
 
 
@@ -120,7 +122,8 @@ async def run(fixture: Fixture, seed: int) -> Report:
 
 
 async def run_case(fixture: Fixture, case: Case, values: dict[str, JsonValue]) -> CaseResult:
-    evidence = Evidence()
+    count = fixture.probe.count
+    evidence = Evidence(count_rule=count.rule.value if count else "reported")
     if case not in fixture.supported_cases:
         return CaseResult(
             case, Verdict.NOT_APPLICABLE, "case unavailable in fixture declaration", None, evidence
@@ -268,7 +271,13 @@ class Attempt:
             result = await self.call(self.fixture.probe)
             if result.is_error:
                 raise TestError("probe returned an error")
-            return Probe.model_validate(result.structured_content)
+            count = self.fixture.probe.count
+            if count is None:
+                return Probe.model_validate(result.structured_content)
+            derived = derive(count, result.structured_content, self.values)
+            if derived is None:
+                raise TestError("probe did not return valid structured evidence")
+            return derived
         except (ValidationError, MCPError):
             raise TestError("probe did not return valid structured evidence") from None
 

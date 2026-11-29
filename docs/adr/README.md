@@ -44,6 +44,7 @@ The original M0 list had seven records. Records 0008 and 0009 were added because
 | [0026](0026-readings-from-the-v020-audit.md) | Readings from the v0.2.0 audit | Accepted |
 | [0027](0027-external-evaluation-protocol.md) | Pre-registered external evaluation | Accepted |
 | [0028](0028-refunds-domain.md) | Refunds as a second domain | Accepted |
+| [0029](0029-probe-count-declaration.md) | A count declaration for probes of existing MCP servers | Accepted |
 
 ## Suggested reading order
 
