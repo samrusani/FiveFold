@@ -317,6 +317,8 @@ class InprocRun:
         if isinstance(spec.model, Branch):
             _check_branch(spec, self._params, spec.model.parent.run)
         self.models = RunModels(spec.model)
+        if self.models.prompt_cache is not None:
+            self._params["model"] = {"prompt_cache": self.models.prompt_cache}
         self._model_calls = 0
 
     def _conninfo(self, role: str) -> str:

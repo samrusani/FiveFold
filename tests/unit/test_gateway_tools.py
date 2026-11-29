@@ -422,6 +422,46 @@ def test_arguments_beyond_the_mcp_serializer_depth_are_refused_locally(
     assert not run.store.snapshot().tool_calls
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), [float("-inf")]])
+@pytest.mark.parametrize(
+    ("tool_name", "field", "refusal"),
+    [("get_quote", "supplier_id", False), ("submit_purchase_order", "based_on", True)],
+)
+def test_nonfinite_numbers_in_arguments_get_the_invalid_arguments_answer(
+    tool_name: str, field: str, refusal: bool, bad: object
+) -> None:
+    run = Run()
+    seen = []
+
+    async def agent(client: Client) -> None:
+        listed = await client.session.list_tools()
+
+        class Caller:
+            async def call_tool(
+                self, name: str, arguments: dict[str, Any], timeout_ms: int
+            ) -> CallToolResult:
+                seen.append(name)
+                return await client.session.call_tool(name, arguments)
+
+        tools = {
+            tool.name: tool for tool in gateway_tools(Caller(), listed, Timeouts(200, 500, 60))
+        }
+        reply = json.loads(await tools[tool_name].ainvoke({field: bad}))
+        message = "the MCP client cannot encode the arguments as JSON"
+        if refusal:
+            assert reply == {
+                "result": "refused",
+                "reason": "invalid_args",
+                "details": {"message": message},
+            }
+        else:
+            assert reply == {"error": "invalid_args", "message": message}
+
+    run.go(agent)
+    assert not seen
+    assert not run.store.snapshot().tool_calls
+
+
 def _nested_list(depth: int) -> object:
     item: object = "R-0001"
     for _ in range(depth):
