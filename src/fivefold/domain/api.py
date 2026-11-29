@@ -165,6 +165,9 @@ class RefusalReason(StrEnum):
     NOT_FOUND = "not_found"
     """No such fact or approval."""
 
+    REQUEST_KEY_CONFLICT = "request_key_conflict"
+    """A used approval key belongs to a different approval request (0030)."""
+
     UNSUPPORTED = "unsupported"
     """The destination lacks the capability, such as status below C1 (0005)."""
 
