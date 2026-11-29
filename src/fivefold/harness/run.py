@@ -467,7 +467,7 @@ class InprocRun:
                 points=self._simulator_points(),
             ),
         )
-        intents = {intent.id: str(intent.operation) for intent in scenario.intents}
+        intents = {intent.id: str(intent.operation) for intent in scenario.task_intents}
         self._intents = intents
         self.sink = ReportSink(self.scheduler, self.log, intents)
         if not gateway:
@@ -705,6 +705,7 @@ class InprocRun:
                 worker=worker,
                 status=self.spec.contract.has(Capability.STATUS),
                 memory_enabled=scenario.memory_enabled,
+                refunds_enabled=bool(scenario.refund_intents),
             )
             graph = build_graph(
                 model,
@@ -888,7 +889,7 @@ class InprocRun:
             memory_options = {"memory_enabled": True} if scenario.memory_enabled else {}
             return ScriptedModel(
                 lambda: scripted_policy(
-                    scenario.intents,
+                    scenario.task_intents,
                     mode=mode,
                     rank=rank,
                     max_wait_ms=scenario.params.max_wait_ms,

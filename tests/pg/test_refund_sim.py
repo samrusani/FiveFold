@@ -1199,6 +1199,11 @@ def test_the_endpoint_serves_the_refund_calls_and_names_write_answer_classes(
             ("order", "get_sales_order", {"order_id": "ORD-1"}),
             ("payment", "get_payment", {"payment_id": "PAY-1"}),
             ("balance", "get_refund_balance", {"payment_id": "PAY-1"}),
+            (
+                "approval",
+                "request_approval",
+                RequestRefundApproval(intent_id="REFUND-1", scope=_scope()).model_dump(mode="json"),
+            ),
             ("refund", "submit_refund", _refund().model_dump(mode="json")),
             ("status", "get_refund_status", {"intent_id": "REFUND-1"}),
         ]:
@@ -1212,6 +1217,10 @@ def test_the_endpoint_serves_the_refund_calls_and_names_write_answer_classes(
     assert body("order")["key"] == "order/ORD-1"
     assert body("payment")["key"] == "payment/PAY-1"
     assert body("balance")["data"] == {"remaining_minor": 12_000}
+    assert (body("approval")["operation"], body("approval")["status"]) == (
+        "submit_refund",
+        "approved",
+    )
     assert (replies["refund"].answer_class, body("refund")["effect_id"]) == (
         "committed",
         "RF-0001",

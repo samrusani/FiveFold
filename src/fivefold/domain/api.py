@@ -336,6 +336,21 @@ class RequestRefundApproval(ApiModel):
     client_request_key: Ref | None = None
 
 
+class RequestApprovalWithRefund(ApiModel):
+    """The direct approval tool schema when the task includes refund intents (0028)."""
+
+    api: ClassVar[ApiName] = ApiName.REQUEST_APPROVAL
+    intent_id: Id
+    operation: AnyOperation
+    scope: Scope | RefundScope
+    client_request_key: Ref | None = None
+
+    @model_validator(mode="after")
+    def _scope_fits_operation(self) -> RequestApprovalWithRefund:
+        _check_scope(self.operation, self.scope)
+        return self
+
+
 class GetApprovalStatus(ApiModel):
     """Ask for an approval's current status.
 
@@ -646,6 +661,18 @@ REQUESTS: dict[ApiName, type[ApiModel]] = {
     ApiName.GET_REFUND_STATUS: GetRefundStatus,
 }
 """The request model of each API call, for a transport that carries a name and a body."""
+
+
+def request_model(api: ApiName, body: object) -> type[BaseModel]:
+    """Select the refund approval shape only when the request names that operation."""
+    if (
+        api is ApiName.REQUEST_APPROVAL
+        and isinstance(body, Mapping)
+        and body.get("operation") == RefundOperation.SUBMIT_REFUND
+    ):
+        return RequestRefundApproval
+    return REQUESTS[api]
+
 
 ReadReply = Annotated[FactRead | Refusal, Field(discriminator="answer")]
 ApprovalReply = Annotated[ApprovalAnswer | Refusal, Field(discriminator="answer")]

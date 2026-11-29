@@ -30,8 +30,21 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from fivefold.domain.rules import Operation, dependencies
-from fivefold.domain.scenario import Intent, PurchaseOrderAccept, ReservationAccept
+from fivefold.domain.api import AnyOperation
+from fivefold.domain.refunds import (
+    RefundDependency,
+    RefundOperation,
+    balance_covers,
+    refund_allowed,
+    refund_dependencies,
+)
+from fivefold.domain.rules import Dependency, Operation, dependencies
+from fivefold.domain.scenario import (
+    PurchaseOrderAccept,
+    RefundIntent,
+    ReservationAccept,
+    TaskIntent,
+)
 
 WAIT_MS = 60_000
 """The maximum the scripted policy asks for in each status wait (0015)."""
@@ -108,7 +121,7 @@ _Step = Generator[ToolCall, Result, Any]
 
 
 def scripted_policy(
-    intents: Sequence[Intent],
+    intents: Sequence[TaskIntent],
     *,
     mode: Mode,
     rank: int = 0,
@@ -137,16 +150,29 @@ def _is_fact(result: Result) -> bool:
     return "read_id" in result or result.get("answer") == "fact"
 
 
-def _read_and_choose(intent: Intent, rank: int, memory_enabled: bool) -> _Step:
+def _read_and_choose(intent: TaskIntent, rank: int, memory_enabled: bool) -> _Step:
     """Read what the intent depends on and choose an option, or return None."""
     accept = intent.accept
+    if isinstance(intent, RefundIntent):
+        refund = intent.accept
+        payment = yield ToolCall("get_payment", {"payment_id": refund.payment_id})
+        order = yield ToolCall("get_sales_order", {"order_id": refund.order_id})
+        balance = yield ToolCall("get_refund_balance", {"payment_id": refund.payment_id})
+        refund_reads = (payment, order, balance)
+        if not all(_is_fact(read) for read in refund_reads):
+            return None
+        args = refund.model_dump()
+        facts = {read["key"]: read["data"] for read in refund_reads}
+        if not refund_allowed(intent.need(), facts) or not balance_covers(args, balance["data"]):
+            return None
+        return _Choice(args, refund_reads)
     if isinstance(accept, ReservationAccept):
         stock = yield ToolCall(
             "get_inventory", {"warehouse_id": accept.warehouse_id, "sku": accept.sku}
         )
         if not _is_fact(stock) or int(stock["data"]["available"]) < accept.quantity:
             return None
-        args: dict[str, str | int] = {
+        args = {
             "warehouse_id": accept.warehouse_id,
             "sku": accept.sku,
             "quantity": accept.quantity,
@@ -198,7 +224,7 @@ def _read_and_choose(intent: Intent, rank: int, memory_enabled: bool) -> _Step:
 # G modes ---------------------------------------------------------------------------------
 
 
-def _gateway_intent(intent: Intent, rank: int, wait_ms: int, memory_enabled: bool) -> _Step:
+def _gateway_intent(intent: TaskIntent, rank: int, wait_ms: int, memory_enabled: bool) -> _Step:
     """Steps 1, 3 and 4 for one intent, through the gateway's tools."""
     actions: list[str] = []
     stale_retries = failure_retries = reread_retries = 0
@@ -302,8 +328,15 @@ def _refresh(outcome: _Outcome) -> _Step:
 # B0 --------------------------------------------------------------------------------------
 
 
-def _scope(operation: Operation, args: Mapping[str, str | int]) -> dict[str, str | int]:
+def _scope(operation: AnyOperation, args: Mapping[str, str | int]) -> dict[str, str | int]:
     """What an approval for exactly this write covers (0002, rule 5)."""
+    if operation is RefundOperation.SUBMIT_REFUND:
+        return {
+            "order_id": args["order_id"],
+            "payment_id": args["payment_id"],
+            "currency": args["currency"],
+            "max_amount_minor": args["amount_minor"],
+        }
     if operation is Operation.RESERVE_INVENTORY:
         return {
             "warehouse_id": args["warehouse_id"],
@@ -332,13 +365,17 @@ def _covers(scope: Mapping[str, object], wanted: Mapping[str, object]) -> bool:
     return True
 
 
-def _basis(intent: Intent, choice: _Choice, memory_enabled: bool) -> dict[str, int]:
+def _basis(intent: TaskIntent, choice: _Choice, memory_enabled: bool) -> dict[str, int]:
     """The versions of the reads the write relies on: its dependencies (0004)."""
-    declared = dependencies(intent.operation, choice.args, memory_enabled=memory_enabled)
+    declared: Sequence[Dependency | RefundDependency] = (
+        refund_dependencies(choice.args)
+        if isinstance(intent, RefundIntent)
+        else dependencies(intent.operation, choice.args, memory_enabled=memory_enabled)
+    )
     return {dep.key: int(read["version"]) for dep, read in zip(declared, choice.reads, strict=True)}
 
 
-def _baseline_intent(intent: Intent, rank: int, wait_ms: int, memory_enabled: bool) -> _Step:
+def _baseline_intent(intent: TaskIntent, rank: int, wait_ms: int, memory_enabled: bool) -> _Step:
     """Steps 1 to 4 for one intent, against the simulator's API."""
     approval: tuple[str, dict[str, str | int]] | None = None
     stale_retries = failure_retries = 0

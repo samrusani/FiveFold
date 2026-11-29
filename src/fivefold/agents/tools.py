@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 import mcp_types as types
@@ -47,12 +47,18 @@ from fivefold.domain.api import (
     GetInventory,
     GetMemory,
     GetOrderStatus,
+    GetPayment,
     GetQuote,
+    GetRefundBalance,
+    GetRefundStatus,
     GetReservationStatus,
+    GetSalesOrder,
     ListSuppliers,
     RequestApproval,
+    RequestApprovalWithRefund,
     ReserveInventory,
     SubmitPurchaseOrder,
+    SubmitRefund,
     WaitLimit,
 )
 from fivefold.domain.json_storage import encodable_json, holds_nonfinite
@@ -60,7 +66,7 @@ from fivefold.domain.report import FinalReport
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Calls
 
-GATEWAY_WRITES = frozenset({"submit_purchase_order", "reserve_inventory"})
+GATEWAY_WRITES = frozenset({"submit_purchase_order", "reserve_inventory", "submit_refund"})
 SIMULATOR = "simulator"
 REPORT_SINK = "report_sink"
 
@@ -212,6 +218,17 @@ STATUS_TOOLS: tuple[_ApiTool, ...] = (
 """B0's status tools, at C1 only (0008)."""
 
 
+REFUND_TOOLS = (
+    _ApiTool("get_sales_order", "Read the paid order and refund eligibility.", GetSalesOrder),
+    _ApiTool("get_payment", "Read the captured payment.", GetPayment),
+    _ApiTool("get_refund_balance", "Read the remaining refundable balance.", GetRefundBalance),
+    _ApiTool("submit_refund", "Refund a captured payment.", SubmitRefund),
+)
+REFUND_STATUS_TOOL = _ApiTool(
+    "get_refund_status", "Which refunds exist for an intent.", GetRefundStatus
+)
+
+
 def baseline_tools(
     transport: Calls,
     scheduler: Scheduler,
@@ -220,11 +237,20 @@ def baseline_tools(
     worker: str,
     status: bool,
     memory_enabled: bool = False,
+    refunds_enabled: bool = False,
 ) -> list[BaseTool]:
     """B0's tools for one agent worker; `status` adds C1's status tools."""
     tools = BASELINE_TOOLS + (STATUS_TOOLS if status else ())
     if memory_enabled:
         tools += (MEMORY_TOOL,)
+    if refunds_enabled:
+        tools = tuple(
+            replace(spec, model=RequestApprovalWithRefund)
+            if spec.model is RequestApproval
+            else spec
+            for spec in tools
+        )
+        tools += REFUND_TOOLS + ((REFUND_STATUS_TOOL,) if status else ())
     return [_baseline_tool(transport, scheduler, timeouts, spec, worker) for spec in tools]
 
 
