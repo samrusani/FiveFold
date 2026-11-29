@@ -56,7 +56,7 @@ import mcp_types as types
 from mcp.shared.message import ServerMessageMetadata, SessionMessage
 from pydantic_core import PydanticSerializationError
 
-from fivefold.domain.json_storage import encodable_json
+from fivefold.domain.json_storage import encodable_json, holds_nonfinite
 from fivefold.harness.log import NUL_REFUSED, DropReason, Kind, holds_nul
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Envelope, Transport, answer_to_copy
@@ -84,10 +84,11 @@ def delivered_seq(request: object) -> int | None:
 class Inbox:
     """The receiving end of one direction of a connection."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_close: Callable[[], None] | None = None) -> None:
         self._items: deque[Item] = deque()
         self._waiter: asyncio.Future[None] | None = None
         self._closed = False
+        self._on_close = on_close
 
     @property
     def closed(self) -> bool:
@@ -104,6 +105,8 @@ class Inbox:
         """End the stream: once the delivered messages are read, `receive` ends."""
         self._closed = True
         self._wake()
+        if self._on_close is not None:
+            self._on_close()
 
     def _wake(self) -> None:
         if self._waiter is not None and not self._waiter.done():
@@ -186,6 +189,11 @@ class Outbox:
         message = item.message
         try:
             body = message.model_dump(mode="json", by_alias=True, exclude_none=True)
+            # JSON mode turns NaN and infinities into null; the agent's message is refused
+            # instead of being changed on the way.
+            nonfinite = holds_nonfinite(
+                message.model_dump(mode="python", by_alias=True, exclude_none=True)
+            )
         except (PydanticSerializationError, RecursionError, ValueError):
             if self._sender != self._link.agent:
                 raise
@@ -201,7 +209,7 @@ class Outbox:
             if holds_nul(body):
                 self._refuse(method, message_id, NUL_REFUSED)
                 return
-            if not encodable_json(body):
+            if not encodable_json(body) or nonfinite:
                 self._refuse(method, message_id, "it cannot be stored as JSON")
                 return
         kind: Kind
@@ -331,8 +339,8 @@ class Link:
         self._agent_incarnation = scheduler.incarnation(agent)
         self._gateway_incarnation = scheduler.incarnation(gateway)
         self._served = scheduler.is_up(gateway)
-        self.client_read = Inbox()
-        self.server_read = Inbox()
+        self.client_read = Inbox(self._release)
+        self.server_read = Inbox(self._release)
         agent_requests, gateway_requests = _Requests(), _Requests()
         self.client_write = Outbox(
             self,
@@ -353,6 +361,12 @@ class Link:
             theirs=agent_requests,
         )
         scheduler.on_crash(self._crashed)
+
+    def _release(self) -> None:
+        """Stop listening for crashes once both ends are closed: a crash can no longer
+        change this connection, and a run that opens many would otherwise keep them all."""
+        if self.client_read.closed and self.server_read.closed:
+            self._scheduler.remove_crash_listener(self._crashed)
 
     @property
     def ended(self) -> bool:
