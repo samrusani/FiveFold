@@ -1,6 +1,7 @@
 """Validation shared by the API and the JSON records it writes."""
 
 import json
+import math
 
 
 def json_integer(value: int) -> int:
@@ -23,3 +24,23 @@ def encodable_json(value: object) -> bool:
     except (RecursionError, TypeError, ValueError):
         return False
     return True
+
+
+def holds_nonfinite(value: object) -> bool:
+    """Whether a nested value holds NaN or an infinity.
+
+    Pydantic's JSON mode turns these into null without an error, so a message built from
+    them would change meaning silently. The walk is iterative: depth is not its limit.
+    """
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
+    return False

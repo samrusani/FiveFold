@@ -217,6 +217,7 @@ class World:
         self.facts: list[FactVersion] = []
         self.reads: list[Read] = []
         self.model_calls: list[ModelCall] = []
+        self.capabilities: frozenset[str] | None = None
         setup = self.sim_next()
         for key, value in scenario.fact_values().items():
             self.facts.append(FactVersion(key, 1, value, setup, 0, "initial"))
@@ -487,8 +488,14 @@ class World:
     ) -> Message:
         return self.answer(request, committed_body(effect, replay=replay), fate=fate, vt=vt)
 
-    def rejected(self, request: Message, *, fate: str = "delivered") -> Message:
-        body = WriteRejected(reason=WriteRejectReason.UNKNOWN_FACT).model_dump(mode="json")
+    def rejected(
+        self,
+        request: Message,
+        *,
+        fate: str = "delivered",
+        reason: WriteRejectReason = WriteRejectReason.UNKNOWN_FACT,
+    ) -> Message:
+        body = WriteRejected(reason=reason).model_dump(mode="json")
         return self.answer(request, body, fate=fate)
 
     def in_progress(self, request: Message) -> Message:
@@ -683,7 +690,9 @@ class World:
             destination=Destination(
                 scenario_id=self.scenario.id,
                 task_id=self.scenario.task_id,
-                capabilities=frozenset(str(c) for c in self.contract.capabilities),
+                capabilities=self.capabilities
+                if self.capabilities is not None
+                else frozenset(str(c) for c in self.contract.capabilities),
                 params=PARAMS,
             ),
             effects=tuple(self.effects),
@@ -1091,6 +1100,49 @@ def test_a_rejected_request_with_the_same_key_settles_an_earlier_one_at_c2_and_c
     first, second = result.report.claims[0].requests
     assert first.settled_by is (Settlement.SAME_KEY_REJECTED if settled else None)
     assert second.settled_by is Settlement.REJECTED
+
+
+@pytest.mark.parametrize("contract", [Contract.C2, Contract.C3])
+def test_a_forbidden_rejection_does_not_settle_an_earlier_request_with_the_same_key(
+    contract: Contract,
+) -> None:
+    """The destination refuses a caller without a credential before it looks up the key,
+    so the answer says nothing about the earlier request (0026, item 2)."""
+    world = World(Config.G2, contract)
+    world.drop(world.request(vt=1_000, key="A-0001", deliver=False))
+    retry = world.request(vt=1_000 + HOP, key="A-0001")
+    world.rejected(retry, reason=WriteRejectReason.FORBIDDEN)
+    world.report({"REQ-1": ("not_done", ()), **DONE_NOTHING}, vt=30_000)
+    result = world.evaluate()
+    assert _claim(result) == (Knowledge.UNKNOWABLE, False)
+    assert result.report is not None
+    first, second = result.report.claims[0].requests
+    assert first.settled_by is None
+    assert second.settled_by is Settlement.REJECTED
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "settled"),
+    [
+        (frozenset({"idempotency_key"}), True),
+        (frozenset({"idempotency_key", "status"}), True),
+        (frozenset({"status", "conditional_write"}), False),
+        (frozenset(), False),
+    ],
+)
+def test_the_key_lookup_rule_uses_the_capabilities_the_destination_recorded(
+    capabilities: frozenset[str], settled: bool
+) -> None:
+    """A run's contract label is C2, but the destination's recorded capabilities decide."""
+    world = World(Config.G2, Contract.C2)
+    world.capabilities = capabilities
+    world.drop(world.request(vt=1_000, key="A-0001", deliver=False))
+    world.rejected(world.request(vt=1_000 + HOP, key="A-0001"))
+    world.report({"REQ-1": ("not_done", ()), **DONE_NOTHING}, vt=30_000)
+    result = world.evaluate()
+    assert result.report is not None
+    first = result.report.claims[0].requests[0]
+    assert first.settled_by is (Settlement.SAME_KEY_REJECTED if settled else None)
 
 
 def test_an_answer_delivered_after_the_report_is_no_evidence() -> None:

@@ -246,6 +246,11 @@ class Scheduler:
         """Call `listener(component)` whenever a component crashes."""
         self._crash_listeners.append(listener)
 
+    def remove_crash_listener(self, listener: Callable[[str], None]) -> None:
+        """Stop calling `listener`. Removing one that is not registered does nothing."""
+        if listener in self._crash_listeners:
+            self._crash_listeners.remove(listener)
+
     def crash(
         self,
         component: str,
@@ -268,7 +273,7 @@ class Scheduler:
         spawned = self._tasks.pop(component, {})
         for task in sorted(spawned, key=spawned.__getitem__):
             task.cancel()
-        for listener in self._crash_listeners:
+        for listener in list(self._crash_listeners):
             listener(component)
         if restart_after_ms is not None and restart is not None:
             self.call_later(
