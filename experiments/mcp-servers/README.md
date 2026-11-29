@@ -23,30 +23,61 @@ The derived probe checks that the effect exists and how many times. It does not 
 - **Memory:** `MEMORY_FILE_PATH` comes from the `env` program, which is the stdio command. Use a fresh temporary directory for each run. The file is shared by the cases of one run, which is safe because each case uses a different entity name.
 - **Filesystem:** the one allowed directory is `@STATE_DIR@/allowed`, a fresh empty directory for each run. Each case's object is named by its namespace directly inside it, because a relative path resolves against the allowed directory.
 
-## Placeholders and the server command
+## Build the pinned source
 
-The checked-in files hold placeholders. Replace `@STATE_DIR@` (a fresh directory for this run), `@MEMORY_SERVER@` and `@FILESYSTEM_SERVER@` (the root of each server's build, which holds `dist/index.js`). The server command is the tail of `transport.args` in each file: the `node ... dist/index.js` pair, after `env` and its variable for Memory. Change only that to point at another build.
+Use Node 26.13.1 and the source repository's lockfile. The pinned
+source builds Memory 2.2.1 and Filesystem 2.4.0. The lockfile's SHA-256
+at that commit is
+`923d2b0e484e31e1fdeb103bb8dbec2637df3bb14fdc41a02836f1e1ecb712a7`.
 
 ```sh
-run=$(mktemp -d)
-mkdir "$run/allowed"
-for f in memory-create-entities filesystem-create-directory filesystem-append-file; do
-  sed -e "s#@STATE_DIR@#$run#g" \
-      -e "s#@MEMORY_SERVER@#/path/to/memory-build#" \
-      -e "s#@FILESYSTEM_SERVER@#/path/to/filesystem-build#" \
-      experiments/mcp-servers/$f.json > "$run/$f.json"
-  for seed in 7 8 9; do
-    uv run python -m fivefold.conformance --fixture "$run/$f.json" --seed $seed --json \
-      > "$run/$f-seed$seed.json"
+servers=$(mktemp -d)
+git -C "$servers" init
+git -C "$servers" fetch --depth 1 https://github.com/modelcontextprotocol/servers.git \
+  c799c8552b0f27b7a33a7b9233773da144dddcf5
+git -C "$servers" checkout --detach FETCH_HEAD
+npm --prefix "$servers" ci -w src/memory -w src/filesystem
+npm --prefix "$servers" run build -w src/memory -w src/filesystem
+```
+
+The pin's Memory probe returns a structured `entities` list from
+`open_nodes`. Both Filesystem probes return a structured `content`
+string. The directory tool marks directories with `[DIR]`. The
+multiple-file tool reports a missing file as text. The source awaits
+the entity creation, directory creation and append before replying.
+These checks were made on 29 Nov 2026 in Memory's
+[`src/memory/index.ts`](https://github.com/modelcontextprotocol/servers/blob/c799c8552b0f27b7a33a7b9233773da144dddcf5/src/memory/index.ts)
+and Filesystem's
+[`src/filesystem/server.ts`](https://github.com/modelcontextprotocol/servers/blob/c799c8552b0f27b7a33a7b9233773da144dddcf5/src/filesystem/server.ts).
+
+## Substitute build roots and run
+
+Replace `@STATE_DIR@` with a fresh directory for each fixture and seed.
+The two build roots replace `@MEMORY_SERVER@` and `@FILESYSTEM_SERVER@`.
+The command for each server ends with `node …/dist/index.js`.
+
+```sh
+reports=$(mktemp -d)
+for seed in 7 8 9; do
+  for fixture in memory-create-entities filesystem-create-directory filesystem-append-file; do
+    run="$reports/$fixture-$seed"
+    mkdir -p "$run/allowed"
+    sed -e "s#@STATE_DIR@#$run#g" \
+        -e "s#@MEMORY_SERVER@#$servers/src/memory#g" \
+        -e "s#@FILESYSTEM_SERVER@#$servers/src/filesystem#g" \
+        "experiments/mcp-servers/$fixture.json" > "$run/fixture.json"
+    code=0
+    uv run --locked python -m fivefold.conformance --fixture "$run/fixture.json" \
+      --seed "$seed" --json > "$run/report.json" || code=$?
+    if [ "$code" -gt 1 ]; then
+      printf 'Review %s\n' "$run/report.json" >&2
+      exit "$code"
+    fi
   done
 done
 ```
 
-Use a new `$run` for every fixture run so the Memory file and the allowed directory start empty. The cases above need `env` and `node` on the `PATH`; they are for Unix-like systems.
-
-## Steps the build team still owes
-
-1. Check the three tools at `c799c855`: Memory `create_entities`, Filesystem `create_directory` and Filesystem `append_file`. Confirm each exists with the same input and output as in the npm releases, that `create_entities` skips an existing name, that `create_directory` succeeds silently on an existing directory and that `append_file` appends exactly as given. Also confirm `open_nodes`, `list_directory` and `read_multiple_files` return the shapes the probes read (`entities`, and `content` as a string), and that both servers finish their work before they reply. If `append_file` is missing at the pin, move the pin by a dated amendment to record 0027.
-2. Build each server from that source in an isolated local build. Keep the lock and the image digest.
-3. Switch each fixture's command to the build: set `@MEMORY_SERVER@` and `@FILESYSTEM_SERVER@` to the builds' roots, or edit the `node ... dist/index.js` pair if the build starts differently.
-4. Run each fixture at seeds 7, 8 and 9 and keep the raw reports. Give the maintainers the results 14 days before publication, as record 0027 requires.
+These commands also serve the local preflight. Keep preflight reports
+private. For measured runs, save the source commit, lockfile and build
+image digests with the manifest. Record 0027 sets the maintainers'
+review period before publication.
