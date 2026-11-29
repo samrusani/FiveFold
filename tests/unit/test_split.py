@@ -40,7 +40,13 @@ from fivefold.gateway.records import (
     WriteCall,
 )
 from fivefold.gateway.sim_client import MismatchedApproval, SimClient
-from fivefold.gateway.state_machine import ActionState, CheckKind, GatewaySettings, Reason
+from fivefold.gateway.state_machine import (
+    ActionState,
+    AnswerClass,
+    CheckKind,
+    GatewaySettings,
+    Reason,
+)
 from fivefold.harness.clock import HostClock, VirtualClock
 from fivefold.harness.log import MemoryHarnessLog, holds_nul
 from fivefold.harness.migrations import check_database_name
@@ -63,7 +69,7 @@ from fivefold.harness.split.rundir import (
     read_run,
     write_run,
 )
-from fivefold.harness.transport import Envelope
+from fivefold.harness.transport import Envelope, Reply
 from fivefold.sim.endpoint import endpoint
 
 START_S = 30.0
@@ -626,6 +632,82 @@ def _dispatched_order(sent_vt: int) -> tuple[GatewayAction, Attempt]:
         answered_vt=None,
     )
     return action, attempt
+
+
+class _Answers:
+    """A transport that answers every request with one body."""
+
+    def __init__(self, body: dict[str, Any]) -> None:
+        self.body = body
+
+    async def call(self, **_request: Any) -> Reply:
+        return Reply(self.body)
+
+
+def _committed(**changes: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "answer": "committed",
+        "effect_id": "PO-0001",
+        "replay": False,
+        "intent_id": "REQ-1",
+        "operation": "submit_purchase_order",
+        "args": ORDER_ARGS,
+        "committed_vt": 5,
+    }
+    return {**body, **changes}
+
+
+def _status(effects: list[str], **changes: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "answer": "status",
+        "intent_id": "REQ-1",
+        "operation": "submit_purchase_order",
+        "effects": [{"effect_id": effect, "args": ORDER_ARGS} for effect in effects],
+        "as_of_vt": 5,
+    }
+    return {**body, **changes}
+
+
+@pytest.mark.parametrize(
+    ("body", "classified"),
+    [
+        (_committed(), (AnswerClass.COMMITTED, Reason.COMMITTED, "PO-0001")),
+        (_committed(effect_id=" "), (AnswerClass.UNKNOWN, Reason.SERVER_ERROR, None)),
+        (_committed(effect_id="PO-\u0000"), (AnswerClass.UNKNOWN, Reason.SERVER_ERROR, None)),
+        (_committed(intent_id="REQ-2"), (AnswerClass.UNKNOWN, Reason.SERVER_ERROR, None)),
+        (
+            _committed(operation="reserve_inventory"),
+            (AnswerClass.UNKNOWN, Reason.SERVER_ERROR, None),
+        ),
+    ],
+)
+def test_a_committed_answer_that_does_not_fit_its_action_is_not_a_commit(
+    body: dict[str, Any], classified: tuple[AnswerClass, Reason, str | None]
+) -> None:
+    """The client took any committed answer as the action's commit, a blank effect id or
+    another intent's included. Such an answer now counts as one it cannot read."""
+    action, attempt = _dispatched_order(sent_vt=0)
+    answer = asyncio.run(SimClient(_Answers(body), timeout_ms=800).send(action, attempt, "APR-1"))
+    assert (answer.answer_class, answer.reason, answer.effect_id) == classified
+
+
+@pytest.mark.parametrize(
+    ("body", "answered", "effects"),
+    [
+        (_status(["PO-0001"]), True, ("PO-0001",)),
+        (_status([]), True, ()),
+        (_status(["PO-0001", ""]), False, ()),
+        (_status(["PO-\u0000"]), False, ()),
+        (_status(["PO-0001"], intent_id="REQ-2"), False, ()),
+        (_status(["PO-0001"], operation="reserve_inventory"), False, ()),
+    ],
+)
+def test_a_status_answer_that_does_not_fit_its_action_is_no_answer(
+    body: dict[str, Any], answered: bool, effects: tuple[str, ...]
+) -> None:
+    action, _ = _dispatched_order(sent_vt=0)
+    probe = asyncio.run(SimClient(_Answers(body), timeout_ms=800).lookup(action))
+    assert (probe.answered, probe.effect_ids) == (answered, effects)
 
 
 @pytest.mark.parametrize(
