@@ -17,7 +17,25 @@ Status: M0 done, 14 Nov 2026. M1 and M2 done, 15 Nov 2026. M3 done but for T6's 
 
 Version 0.2.0 includes the scripted Temporal baseline B1 (record 0018), the scripted DBOS baseline B2 (record 0020) and the MCP lost-reply conformance test (record 0019).
 
-The [bounded TLA+ gateway model](adr/0021-tla-gateway-model.md) and [run shrinking](adr/0022-run-shrinking.md) first shipped in 0.2.0a3. CI and nightly workflows check the model. F8 runs on the dedicated memory scenario. Its scored runs use in-repo memory. The record also defines a separate optional AliceMemory exercise. Receipt export is planned for v0.3.
+The [bounded TLA+ gateway model](adr/0021-tla-gateway-model.md) and [run shrinking](adr/0022-run-shrinking.md) first shipped in 0.2.0a3. CI and nightly workflows check the model. F8 runs on the dedicated memory scenario. Its scored runs use in-repo memory. The record also defines a separate optional AliceMemory exercise.
+
+### Next releases
+
+1. Done: order terms are scored against the cited quote (record 0025),
+   and memory facts count in feasibility (record 0026, item 1). Records
+   0027 (the external evaluation) and 0028 (refunds) are accepted.
+2. Before the evaluation's pre-release, build items 2 to 4 of record
+   0026, the issue #171 fixes on the paths the runs use, and the refunds
+   family. Build the evaluation tooling: framework drivers, a recording
+   and metering proxy, preflights, the MCP server fixtures, prompt
+   caching and a runbook.
+3. Tag the pre-release `v0.3.0a1`. Run the parts that cost nothing: the
+   MCP servers and the local open-weight models. The paid parts run
+   after a dated amendment to record 0027 sets their budget.
+4. Review the results and evidence, then publish the preprint, write-up
+   and results site together.
+5. Add receipt export for v0.4 after the launch. It needs its own
+   accepted decision record.
 
 ## Teams
 
