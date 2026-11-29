@@ -1,6 +1,6 @@
 # 0030: Binding a reused key to its request
 
-Status: Proposed
+Status: Accepted on 28 Nov 2026 by the maintainer
 Date: 2026-11-28
 Spec sections affected on acceptance: Tool contracts, Authority, Simulator, Evaluator, Gateway, Testing
 Other documents affected: `docs/adr/0002-authority-approvals-and-grants.md` (rule 4), `docs/adr/0005-tool-contract-levels.md`, `CHANGELOG.md`
@@ -147,15 +147,17 @@ Each is one pull request, small, with a test that fails on the base commit.
 
 Pull requests 2 and 3 are independent. Pull request 4 follows item 2's.
 
-## Decision left for the maintainer
+## Decision
 
-1. Accept the names `idempotency_key_conflict` and `request_key_conflict`, and the shapes W1 and A1.
-2. Whether the caller is bound (C-a recommended).
-3. Whether the approval id stays unbound (recommended).
-4. Narrow or wide write binding lifetime (narrow recommended).
-5. The gateway mapping of a conflict (unknown, recommended), and the `Reason` it uses.
-6. R1, R2 or R3 (R1 recommended).
-7. Whether mismatch cases stay as deterministic tests or become a fault with an ID.
+Accepted by the maintainer on 28 Nov 2026, with the recommendation for each choice in this record:
+
+1. Writes get `WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT` (`idempotency_key_conflict`) inside `WriteRejected`. Approval requests get `RefusalReason.REQUEST_KEY_CONFLICT` (`request_key_conflict`) inside `Refusal`.
+2. A write key is bound to its caller, operation, intent and business arguments. An approval key is bound to its requester, intent, operation and scope. The approval id, basis and client reference stay unbound. The caller is bound.
+3. A write key is bound only while an effect stores it or a write holding it is in flight; a rejected or aborted write frees it. An approval key stays bound.
+4. The gateway counts a conflict as unknown, never Failed, with the existing reason `SERVER_ERROR`, and an invariant test shows that the gateway never sends a conflicting request.
+5. A conflict is never same-key settlement evidence. The evaluator change builds after record 0026 item 2, under one rule.
+6. The binding applies in place at C2 and C3, with dated notes in record 0005, the spec's Tool contracts and the changelog. No new contract level or capability. Saved results stay as published.
+7. Mismatch cases are deterministic tests, not a fault with an ID.
 
 ## Consequences
 
