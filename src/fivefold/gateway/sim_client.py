@@ -243,6 +243,12 @@ class SimClient:
         except Unreachable:
             return Answer(AnswerClass.UNKNOWN, Reason.SERVER_ERROR)
         if isinstance(answer, WriteCommitted):
+            if not _fits(answer.effect_id) or (answer.intent_id, answer.operation) != (
+                action.intent_id,
+                operation,
+            ):
+                logger.warning("simulator committed answer does not fit %s", action.action_id)
+                return Answer(AnswerClass.UNKNOWN, Reason.SERVER_ERROR)
             return Answer(AnswerClass.COMMITTED, Reason.COMMITTED, answer.effect_id)
         if isinstance(answer, WriteInProgress):
             return Answer(AnswerClass.IN_PROGRESS, Reason.IN_PROGRESS)
@@ -255,7 +261,8 @@ class SimClient:
     async def lookup(self, action: Action) -> ProbeAnswer:
         """Which effects exist for the action's intent, and as of when (0005)."""
         request: GetOrderStatus | GetReservationStatus
-        if Operation(action.operation) is Operation.SUBMIT_PURCHASE_ORDER:
+        operation = Operation(action.operation)
+        if operation is Operation.SUBMIT_PURCHASE_ORDER:
             request = GetOrderStatus(intent_id=action.intent_id)
         else:
             request = GetReservationStatus(intent_id=action.intent_id)
@@ -267,6 +274,11 @@ class SimClient:
         if isinstance(answer, Refusal):
             return ProbeAnswer(answered=False)
         effects = tuple(effect.effect_id for effect in answer.effects)
+        if (answer.intent_id, answer.operation) != (action.intent_id, operation) or not all(
+            _fits(effect_id) for effect_id in effects
+        ):
+            logger.warning("simulator status answer does not fit %s", action.action_id)
+            return ProbeAnswer(answered=False)
         return ProbeAnswer(answered=True, effect_ids=effects, as_of_vt=answer.as_of_vt)
 
 
@@ -304,6 +316,12 @@ def scope_of(
         sku=str(args["sku"]),
         max_quantity=int(args["quantity"]),
     )
+
+
+def _fits(effect_id: str) -> bool:
+    """Whether an effect id can name an effect: it is not blank, and the gateway's store can
+    keep it (PostgreSQL text cannot hold a NUL character)."""
+    return bool(effect_id.strip()) and "\x00" not in effect_id
 
 
 def _is_server_error(body: object) -> bool:

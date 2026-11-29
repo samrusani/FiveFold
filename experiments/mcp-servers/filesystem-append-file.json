@@ -1,0 +1,23 @@
+{
+  "version": "1",
+  "transport": {
+    "kind": "stdio",
+    "command": "node",
+    "args": ["@FILESYSTEM_SERVER@/dist/index.js", "@STATE_DIR@/allowed"]
+  },
+  "write": {
+    "name": "append_file",
+    "arguments": {"path": "{{namespace}}", "content": "synthetic append\n"}
+  },
+  "expected_effect": "synthetic append",
+  "probe": {
+    "name": "read_multiple_files",
+    "arguments": {"paths": ["{{namespace}}"]},
+    "count": {"rule": "lines_equal", "field": "content", "text": "{{expected_effect}}"}
+  },
+  "retry_identity": "none",
+  "supported_cases": ["lost_reply", "duplicate_delivery"],
+  "terminal_replies_settle": true,
+  "caller_wait_ms": 200,
+  "evidence_wait_ms": 10000
+}

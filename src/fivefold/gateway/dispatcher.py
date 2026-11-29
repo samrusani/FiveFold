@@ -38,6 +38,7 @@ from fivefold.gateway.records import (
     Attempt,
     BasisCheck,
     CheckRecord,
+    ProbeAnswer,
 )
 from fivefold.gateway.state_machine import FINAL_STATES, ActionState, CheckKind, Reason
 from fivefold.gateway.store import ActionStore
@@ -327,6 +328,10 @@ class Dispatcher:
         if self._store.view(action.action_id).action.state is not _S.OUTCOME_UNKNOWN:
             return
         result = await self._destination.lookup(action)
+        if result.as_of_vt is not None and result.as_of_vt > self._now():
+            # An answer cannot be accurate to a time that has not come; the store refuses it
+            # and would end this driver. It counts as no answer.
+            result = ProbeAnswer(answered=False)
         self._store.probe(action.action_id, result, self._now())
 
     async def _retry(self, action: Action) -> None:

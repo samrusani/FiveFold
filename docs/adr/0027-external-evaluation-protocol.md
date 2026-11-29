@@ -230,6 +230,8 @@ the results 14 days before publication, and publish their answer with
 the results. Record whether a reply arrived. The repository's
 [conformance guide](../conformance.md) defines evidence and verdicts.
 
+**Amended on 28 Nov 2026 by [0029](0029-probe-count-declaration.md).** The fixtures count effects with the `length` and `lines_equal` rules, since the servers return no `count`. They set server state through `env` as the stdio command. The derived probe checks that the effect exists and how many times, not its contents. The fixtures are in `experiments/mcp-servers/`.
+
 ## Analysis and publication
 
 - **Primary measure.** For each framework or model and configuration,

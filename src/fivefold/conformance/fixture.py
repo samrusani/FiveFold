@@ -61,6 +61,31 @@ class Tool(Declaration):
     arguments: dict[str, JsonValue]
 
 
+class Rule(StrEnum):
+    LENGTH = "length"
+    LINES_EQUAL = "lines_equal"
+
+
+class Count(Declaration):
+    """How to derive the effect count from a probe reply that carries no `count` (record 0029)."""
+
+    rule: Rule
+    field: Annotated[str, Field(min_length=1)]
+    text: str | None = None
+
+    @model_validator(mode="after")
+    def validate_text(self) -> Self:
+        if self.rule is Rule.LINES_EQUAL and self.text is None:
+            raise ValueError("lines_equal requires text")
+        if self.rule is Rule.LENGTH and self.text is not None:
+            raise ValueError("length takes no text")
+        return self
+
+
+class ProbeTool(Tool):
+    count: Count | None = None
+
+
 class Hooks(Declaration):
     arm: Tool
     held: Tool
@@ -71,7 +96,7 @@ class Fixture(Declaration):
     version: Label
     transport: Annotated[Stdio | StreamableHttp, Field(discriminator="kind")]
     write: Tool
-    probe: Tool
+    probe: ProbeTool
     expected_effect: JsonValue
     retry_identity: Literal["same_arguments", "key", "none"]
     key_argument: str | None = None
@@ -92,13 +117,25 @@ class Fixture(Declaration):
             raise ValueError("timeout_before_commit requires fixture hooks")
         if self.caller_wait_ms >= self.evidence_wait_ms:
             raise ValueError("caller wait must fit inside the evidence deadline")
-        tools = [self.write, self.probe]
+        tools = [self.write]
         if self.pre_commit is not None:
             tools.extend((self.pre_commit.arm, self.pre_commit.held, self.pre_commit.abort))
         if any(not contains(tool.arguments, NAMESPACE) for tool in tools):
             raise ValueError("every tool must receive the case namespace")
-        if not contains(self.probe.arguments, EFFECT):
-            raise ValueError("the probe must receive the declared expected effect")
+        count = self.probe.count
+        if count is None:
+            if not contains(self.probe.arguments, NAMESPACE):
+                raise ValueError("every tool must receive the case namespace")
+            if not contains(self.probe.arguments, EFFECT):
+                raise ValueError("the probe must receive the declared expected effect")
+            return self
+        if not self.terminal_replies_settle:
+            raise ValueError("a derived count cannot establish settlement")
+        text = count.text or ""
+        if not (contains(self.probe.arguments, NAMESPACE) or NAMESPACE in text):
+            raise ValueError("every tool must receive the case namespace")
+        if EFFECT in text and not isinstance(self.expected_effect, str):
+            raise ValueError("count text uses the expected effect, which must be a string")
         return self
 
 
@@ -106,6 +143,26 @@ class Probe(Declaration):
     count: Annotated[StrictInt, Field(ge=0)]
     matches: StrictBool
     settled: StrictBool | None = None
+
+
+def derive(count: Count, reply: object, values: dict[str, JsonValue]) -> Probe | None:
+    """Apply a closed count rule to a probe reply; None when the reply does not fit the rule."""
+    if not isinstance(reply, dict) or count.field not in reply:
+        return None
+    value = reply[count.field]
+    if count.rule is Rule.LENGTH:
+        if not isinstance(value, list):
+            return None
+        found = len(value)
+    else:
+        if not isinstance(value, str) or count.text is None:
+            return None
+        wanted = count.text.replace(NAMESPACE, str(values[NAMESPACE]))
+        effect = values.get(EFFECT)
+        if isinstance(effect, str):
+            wanted = wanted.replace(EFFECT, effect)
+        found = sum(1 for line in value.split("\n") if line == wanted)
+    return Probe(count=found, matches=found >= 1)
 
 
 def contains(value: JsonValue, token: str) -> bool:
