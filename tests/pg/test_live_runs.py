@@ -970,3 +970,65 @@ def test_live_parallel_tool_calls_replay_after_argument_key_reordering(
     playback = play(reloaded, SCENARIO, original=original, replay=replay)
     assert playback.matches
     assert playback.calls == len(cassette.calls) == 2
+
+
+# Prompt caching ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("setting", [True, False])
+def test_a_live_run_names_its_cache_setting_and_its_replay_reproduces_it(
+    run_database: Callable[[str], str],
+    provider: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: bool,
+) -> None:
+    """The setting is in the cassette's parameters and in `harness.run.params`, so each
+    result names it; cache tokens in the replies' usage reach the meter; and the replay,
+    with no provider and no flag, plays back with the same records."""
+
+    def cached(messages: Sequence[BaseMessage]) -> UsageMetadata:
+        total = usage_by_length(messages)["input_tokens"]
+        return UsageMetadata(
+            input_tokens=total,
+            output_tokens=25,
+            total_tokens=total + 25,
+            input_token_details={"cache_read": total // 2, "cache_creation": 0},
+        )
+
+    def build(model: str, params: Any) -> BaseChatModel:
+        return PolicyProvider(cached)
+
+    monkeypatch.setitem(
+        PROVIDERS, "fake", Provider(build, frozenset({"temperature", "prompt_cache"}))
+    )
+    tag = "on" if setting else "off"
+    live_dsn, replay_dsn = run_database(f"cache_{tag}"), run_database(f"cache_{tag}_replay")
+    file = price_file_from_text(
+        "price_date: 2026-11-15\nprices:\n  fake:\n    m:\n"
+        "      input_usd_per_million_tokens: 2\n"
+        "      output_usd_per_million_tokens: 10\n"
+        "      cache_read_usd_per_million_tokens: 0.2\n"
+    )
+    meter = SpendMeter(Decimal(1), file)
+    spec = live(demo_1_spec("G2", 7), meter, {"prompt_cache": setting})
+    run, cassette = record(spec, live_dsn)
+
+    assert cassette.model.params == {"prompt_cache": setting}
+    named = {"model": {"prompt_cache": setting}}
+    assert run.result.ends == {"agent-1": (WorkerEnd.FINISHED, "Done.")}
+    [(stored,)] = rows(live_dsn, "SELECT params FROM harness.run")
+    assert stored["model"] == named["model"]
+    assert cassette.run.params["model"] == named["model"]
+    assert (
+        json.loads(records(live_dsn)["evaluation"][0])["result"]["run"]["params"]["model"]
+        == (named["model"])
+    )
+    assert meter.cache_read_tokens > 0
+    assert meter.cache_adjusted_usd < meter.spent_usd
+    assert "cache-adjusted" in meter.summary()
+
+    no_provider(monkeypatch)
+    playback = play(cassette, SCENARIO, original=live_dsn, replay=replay_dsn)
+    assert playback.differences == ()
+    [(replayed,)] = rows(replay_dsn, "SELECT params FROM harness.run")
+    assert replayed["model"] == named["model"]

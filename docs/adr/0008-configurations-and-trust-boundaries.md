@@ -103,12 +103,13 @@ Database privileges per run database:
 | Role | sim | gw | harness | agent | eval |
 | --- | --- | --- | --- | --- | --- |
 | `ff_sim` | all | none | none | none | none |
-| `ff_gw` | none | all, except UPDATE and DELETE on `action_event` | none | none | none |
+| `ff_gw` | none | all, except UPDATE and DELETE on `action_event`, and DELETE on `action`, `attempt`, `escalation`, `grant` and `tool_call` (amended 28 Nov 2026, record 0026, item 4) | none | none | none |
 | `ff_harness` | select | none | all | none | none |
 | `ff_agent` | none | none | none | all | none |
 | `ff_eval` | select | select | select | none | all |
 | `ff_viewer` | select | select | select | none | select |
 
+- Amended on 28 Nov 2026 by record 0026, item 4. Migration 0019 removes `DELETE` for `ff_gw` on `gw.action`, `gw.attempt`, `gw.escalation`, `gw."grant"` and `gw.tool_call`, and makes an attempt's answer and an escalation's resolution write-once. `ff_gw` keeps `UPDATE` on those tables for action and grant transitions. The gateway never deleted from them.
 - `ff_harness` can read `sim` so the scripted resolver can check the ledger out of band, as a human would.
 - `ff_agent`'s `search_path` points at schema `agent`, where LangGraph's checkpointer keeps its tables.
 - B2 gives each invocation a separate DBOS system database with one schema per worker (0020). `ff_dbos` connects to that database and creates and uses its own objects in those schemas. It has no privileges in `sim`. The worker child receives only its DBOS credential.

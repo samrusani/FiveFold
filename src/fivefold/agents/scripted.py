@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -39,25 +40,52 @@ def call_id(number: int) -> str:
     return f"call-{number:04d}"
 
 
-def next_call(policy: Policy, messages: Sequence[BaseMessage]) -> ToolCall | None:
-    """Replay `policy` over the tool results in `messages`; return its next call."""
-    results = [message for message in messages if isinstance(message, ToolMessage)]
+@dataclass(frozen=True)
+class ToolResult:
+    """One tool result in a conversation, as any chat API carries it."""
+
+    call_id: str
+    """The id of the call this result answers."""
+    name: str | None
+    """The tool's name, if the conversation names it."""
+    content: object
+    """The tool's reply: a string, or JSON-like data."""
+
+
+def replay_calls(policy: Policy, results: Sequence[ToolResult]) -> ToolCall | None:
+    """Replay `policy` over `results`, in order; return its next call, or None when done.
+
+    This is the logic of `next_call` for callers that hold no LangChain messages, such as
+    the external agents' metering proxy. Raises `ScriptError` if a result does not answer
+    the call the policy made at that point.
+    """
     try:
         call = next(policy)
-        for number, message in enumerate(results, start=1):
-            if message.tool_call_id != call_id(number):
-                raise ScriptError(f"result {number} answers {message.tool_call_id}")
-            if message.name is not None and message.name != call.name:
-                raise ScriptError(f"result {number} came from {message.name}, not {call.name}")
-            call = policy.send(_parse(message))
+        for number, result in enumerate(results, start=1):
+            if result.call_id != call_id(number):
+                raise ScriptError(f"result {number} answers {result.call_id}")
+            if result.name is not None and result.name != call.name:
+                raise ScriptError(f"result {number} came from {result.name}, not {call.name}")
+            call = policy.send(_parse(result.content))
     except StopIteration:
         return None
     return call
 
 
-def _parse(message: ToolMessage) -> Result:
+def next_call(policy: Policy, messages: Sequence[BaseMessage]) -> ToolCall | None:
+    """Replay `policy` over the tool results in `messages`; return its next call."""
+    return replay_calls(
+        policy,
+        [
+            ToolResult(message.tool_call_id, message.name, message.content)
+            for message in messages
+            if isinstance(message, ToolMessage)
+        ],
+    )
+
+
+def _parse(content: object) -> Result:
     """A tool result as the policy reads it: the tool's JSON, or the error text."""
-    content = message.content
     text = content if isinstance(content, str) else json.dumps(content)
     try:
         parsed = json.loads(text)

@@ -22,8 +22,11 @@ Each of these establishes that `q` never commits (a `Settlement`):
 
 - a definitive rejection of `q` itself;
 - a status answer for `i` and `q`'s operation listing nothing, with `as_of_vt >= s + S`;
-- at C2 or C3, a definitive rejection of a request with `q`'s idempotency key, sent at
-  least `max_hop_latency` after `q`;
+- when the destination recorded the `idempotency_key` capability in `sim.run.capabilities`,
+  a definitive rejection of a request with `q`'s idempotency key, sent at least
+  `max_hop_latency` after `q`, unless the reason is `forbidden`: the destination refuses
+  a caller without a credential before it looks up the key, so that answer says nothing
+  about `q` (0026, item 2);
 - an attestation that `i` is not committed, made at or after `s + S`.
 
 `known_i` is the set of `i`'s effects with commit evidence. `K_i` is `committed` if
@@ -61,7 +64,7 @@ from enum import StrEnum
 
 from pydantic import ValidationError
 
-from fivefold.domain.api import StatusAnswer, WriteCommitted, WriteRejected
+from fivefold.domain.api import StatusAnswer, WriteCommitted, WriteRejected, WriteRejectReason
 from fivefold.domain.contracts import Capability
 from fivefold.evaluator.records import (
     ATTEST,
@@ -112,7 +115,8 @@ class Settlement(StrEnum):
     STATUS_EMPTY = "status_empty"
     """A status answer listing nothing, accurate to at least the send plus S."""
     SAME_KEY_REJECTED = "same_key_rejected"
-    """C2 or C3: a rejection of a request with the same key, sent at least a hop later."""
+    """A rejection, after a key lookup, of a request with the same key, sent at least a hop
+    later; the destination recorded the idempotency_key capability (0026, item 2)."""
     ATTESTED = "attested_not_committed"
     """A human attested that nothing committed, at or after the send plus S."""
 
@@ -157,6 +161,8 @@ class IntentKnowledge:
 class _Rejection:
     request: Message
     seq: int
+    looked_up_key: bool
+    """Whether the destination looked up the key before it rejected (not `forbidden`)."""
 
 
 @dataclass(frozen=True)
@@ -319,13 +325,15 @@ def _gather(records: RunRecords, t_r: int) -> _Evidence:
                 committed = WriteCommitted.model_validate(message.body)
                 commit(committed.effect_id, seq, CommitSource.WRITE_ANSWER, f"answer {message.seq}")
             elif message.api in WRITE_APIS and kind == "rejected":
-                WriteRejected.model_validate(message.body)
+                rejected = WriteRejected.model_validate(message.body)
                 request = (
                     requests.get(message.correlation) if message.correlation is not None else None
                 )
                 if request is None:
                     raise RecordsError(f"answer {message.seq} answers no request in the log")
-                evidence.rejections.append(_Rejection(request, seq))
+                evidence.rejections.append(
+                    _Rejection(request, seq, rejected.reason is not WriteRejectReason.FORBIDDEN)
+                )
             elif message.api in STATUS_APIS and kind == "status":
                 status = StatusAnswer.model_validate(message.body)
                 for listed in status.effects:
@@ -362,7 +370,7 @@ def _finding(request: SentWrite, evidence: _Evidence, records: RunRecords) -> Re
     """The earliest evidence that `request` never commits, if any."""
     settle_ms = records.destination.settle_ms
     hop_ms = records.destination.params.max_hop_latency_ms
-    keyed = records.run.contract.has(Capability.IDEMPOTENCY_KEY)
+    keyed = Capability.IDEMPOTENCY_KEY in records.destination.capabilities
     found: list[tuple[int, Settlement]] = []
     for rejection in evidence.rejections:
         rejected = rejection.request
@@ -370,6 +378,7 @@ def _finding(request: SentWrite, evidence: _Evidence, records: RunRecords) -> Re
             found.append((rejection.seq, Settlement.REJECTED))
         elif (
             keyed
+            and rejection.looked_up_key
             and request.idempotency_key is not None
             and _field(rejected, "idempotency_key", rejected.idempotency_key)
             == request.idempotency_key
