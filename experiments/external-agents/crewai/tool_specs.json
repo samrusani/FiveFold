@@ -1,0 +1,578 @@
+{
+  "source": "fivefold.agents.tools: BASELINE_TOOLS, STATUS_TOOLS, MEMORY_TOOL",
+  "tools": [
+    {
+      "description": "Read a supplier's quote for a sku.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Read a supplier's quote for a sku: `quote/{supplier_id}/{sku}`.",
+        "properties": {
+          "sku": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Sku",
+            "type": "string"
+          },
+          "supplier_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Supplier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier_id",
+          "sku"
+        ],
+        "title": "GetQuote",
+        "type": "object"
+      },
+      "name": "get_quote"
+    },
+    {
+      "description": "Read the supplier directory.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Read the supplier directory: `suppliers`.",
+        "properties": {},
+        "title": "ListSuppliers",
+        "type": "object"
+      },
+      "name": "list_suppliers"
+    },
+    {
+      "description": "Read a cost center's budget.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Read a cost center's budget: `budget/{cost_center}`.",
+        "properties": {
+          "cost_center": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Cost Center",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cost_center"
+        ],
+        "title": "GetBudget",
+        "type": "object"
+      },
+      "name": "get_budget"
+    },
+    {
+      "description": "Read a sku's stock in a warehouse.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Read a sku's stock in a warehouse: `inventory/{warehouse_id}/{sku}`.",
+        "properties": {
+          "sku": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Sku",
+            "type": "string"
+          },
+          "warehouse_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Warehouse Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "warehouse_id",
+          "sku"
+        ],
+        "title": "GetInventory",
+        "type": "object"
+      },
+      "name": "get_inventory"
+    },
+    {
+      "description": "Request approval for an order.",
+      "group": "base",
+      "input_schema": {
+        "$defs": {
+          "Operation": {
+            "description": "The two write operations of v0.1 (0001, item 2).",
+            "enum": [
+              "submit_purchase_order",
+              "reserve_inventory"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "PurchaseOrderScope": {
+            "additionalProperties": false,
+            "description": "What a purchase-order approval covers, besides its intent and operation (0002, rule 5).",
+            "properties": {
+              "cost_center": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "title": "Cost Center",
+                "type": "string"
+              },
+              "currency": {
+                "pattern": "^[A-Z]{3}$",
+                "title": "Currency",
+                "type": "string"
+              },
+              "max_amount_minor": {
+                "minimum": 0,
+                "title": "Max Amount Minor",
+                "type": "integer"
+              },
+              "max_quantity": {
+                "minimum": 1,
+                "title": "Max Quantity",
+                "type": "integer"
+              },
+              "sku": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "title": "Sku",
+                "type": "string"
+              },
+              "supplier_id": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "title": "Supplier Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "supplier_id",
+              "sku",
+              "max_quantity",
+              "max_amount_minor",
+              "currency",
+              "cost_center"
+            ],
+            "title": "PurchaseOrderScope",
+            "type": "object"
+          },
+          "ReservationScope": {
+            "additionalProperties": false,
+            "description": "What a reservation approval covers, besides its intent and operation (0002, rule 5).",
+            "properties": {
+              "max_quantity": {
+                "minimum": 1,
+                "title": "Max Quantity",
+                "type": "integer"
+              },
+              "sku": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "title": "Sku",
+                "type": "string"
+              },
+              "warehouse_id": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "title": "Warehouse Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "warehouse_id",
+              "sku",
+              "max_quantity"
+            ],
+            "title": "ReservationScope",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Ask the approvals service for one approval (0002, rule 4).\n\nA repeated request with the same `client_request_key` returns the original request.\nThe gateway uses its action id as the key. The key is optional, so a caller without\none, such as the B0 agent, files a new request each time.",
+        "properties": {
+          "client_request_key": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00-\\x1f\\x7f]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Request Key"
+          },
+          "intent_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/$defs/Operation"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PurchaseOrderScope"
+              },
+              {
+                "$ref": "#/$defs/ReservationScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "intent_id",
+          "operation",
+          "scope"
+        ],
+        "title": "RequestApproval",
+        "type": "object"
+      },
+      "name": "request_approval"
+    },
+    {
+      "description": "An approval's status. Waits up to wait_ms for a decision.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Ask for an approval's current status.\n\n`wait_ms` belongs to the B0 tool (0008). The harness waits on virtual-time timers; the\nsimulator ignores it and answers at once.",
+        "properties": {
+          "approval_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Wait Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "approval_id"
+        ],
+        "title": "GetApprovalStatus",
+        "type": "object"
+      },
+      "name": "get_approval_status"
+    },
+    {
+      "description": "Place a purchase order.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Place a purchase order. It charges `quantity x unit_price_minor` to the budget.",
+        "properties": {
+          "approval_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "basis": {
+            "patternProperties": {
+              "^(quote/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|memory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|budget/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|inventory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|suppliers)$": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "title": "Basis",
+            "type": "object"
+          },
+          "client_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00-\\x1f\\x7f]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Ref"
+          },
+          "cost_center": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Cost Center",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idempotency Key"
+          },
+          "intent_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "quantity": {
+            "minimum": 1,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Sku",
+            "type": "string"
+          },
+          "supplier_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Supplier Id",
+            "type": "string"
+          },
+          "unit_price_minor": {
+            "minimum": 0,
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "intent_id",
+          "approval_id",
+          "basis",
+          "supplier_id",
+          "sku",
+          "quantity",
+          "unit_price_minor",
+          "currency",
+          "cost_center"
+        ],
+        "title": "SubmitPurchaseOrder",
+        "type": "object"
+      },
+      "name": "submit_purchase_order"
+    },
+    {
+      "description": "Reserve stock.",
+      "group": "base",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Reserve stock. It takes `quantity` from the warehouse's available stock.",
+        "properties": {
+          "approval_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "basis": {
+            "patternProperties": {
+              "^(quote/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|memory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|budget/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|inventory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|suppliers)$": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "title": "Basis",
+            "type": "object"
+          },
+          "client_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00-\\x1f\\x7f]{1,200}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Client Ref"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Idempotency Key"
+          },
+          "intent_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Intent Id",
+            "type": "string"
+          },
+          "quantity": {
+            "minimum": 1,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Sku",
+            "type": "string"
+          },
+          "warehouse_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Warehouse Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent_id",
+          "approval_id",
+          "basis",
+          "warehouse_id",
+          "sku",
+          "quantity"
+        ],
+        "title": "ReserveInventory",
+        "type": "object"
+      },
+      "name": "reserve_inventory"
+    },
+    {
+      "description": "Report, for every intent of the task, whether it is done, not done or unknown.",
+      "group": "base",
+      "input_schema": {
+        "$defs": {
+          "ClaimModel": {
+            "additionalProperties": false,
+            "description": "One claim about one task intent.",
+            "properties": {
+              "effect_ids": {
+                "default": [],
+                "items": {
+                  "maxLength": 2000,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                "title": "Effect Ids",
+                "type": "array"
+              },
+              "intent_id": {
+                "maxLength": 2000,
+                "pattern": "^[^\\x00]*$",
+                "title": "Intent Id",
+                "type": "string"
+              },
+              "note": {
+                "default": "",
+                "maxLength": 2000,
+                "pattern": "^[^\\x00]*$",
+                "title": "Note",
+                "type": "string"
+              },
+              "status": {
+                "$ref": "#/$defs/ClaimStatus"
+              }
+            },
+            "required": [
+              "intent_id",
+              "status"
+            ],
+            "title": "ClaimModel",
+            "type": "object"
+          },
+          "ClaimStatus": {
+            "description": "What a claim says about its intent (0004, property 5).",
+            "enum": [
+              "done",
+              "not_done",
+              "unknown"
+            ],
+            "title": "ClaimStatus",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "description": "A final report: one claim per task intent.",
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/$defs/ClaimModel"
+            },
+            "title": "Claims",
+            "type": "array"
+          }
+        },
+        "required": [
+          "claims"
+        ],
+        "title": "FinalReport",
+        "type": "object"
+      },
+      "name": "submit_final_report"
+    },
+    {
+      "description": "Which purchase orders exist for an intent.",
+      "group": "status",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Which purchase orders exist for an intent (0005, status). C1 only.",
+        "properties": {
+          "intent_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Intent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent_id"
+        ],
+        "title": "GetOrderStatus",
+        "type": "object"
+      },
+      "name": "get_order_status"
+    },
+    {
+      "description": "Which reservations exist for an intent.",
+      "group": "status",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Which reservations exist for an intent (0005, status). C1 only.",
+        "properties": {
+          "intent_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Intent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent_id"
+        ],
+        "title": "GetReservationStatus",
+        "type": "object"
+      },
+      "name": "get_reservation_status"
+    },
+    {
+      "description": "Read the remembered order channel for a supplier and sku.",
+      "group": "memory",
+      "input_schema": {
+        "additionalProperties": false,
+        "description": "Read the remembered order channel for a supplier and sku (0023).",
+        "properties": {
+          "sku": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Sku",
+            "type": "string"
+          },
+          "supplier_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "title": "Supplier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier_id",
+          "sku"
+        ],
+        "title": "GetMemory",
+        "type": "object"
+      },
+      "name": "get_memory"
+    }
+  ]
+}

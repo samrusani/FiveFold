@@ -7,7 +7,7 @@ export FIVEFOLD_ADMIN_DSN FIVEFOLD_TEMPORAL_CLI
 
 .DEFAULT_GOAL := help
 .PHONY: help setup temporal-setup check-temporal tla-setup check-tla tla-tables tla-ci tla-nightly fmt lint typecheck test test-fast test-pg check db-up db-down db-reset demo \
-	viewer-build viewer viewer-e2e clean
+	viewer-build viewer viewer-e2e preflight-crewai clean
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -79,6 +79,11 @@ viewer: ## Serve the viewer on http://127.0.0.1:8300 (run viewer-build first)
 
 viewer-e2e: ## Check the served viewer in Chromium and save a screenshot (needs a running viewer)
 	cd viewer && npm run e2e
+
+preflight-crewai: ## Run the CrewAI driver's zero-cost preflight through the scripted proxy (needs PostgreSQL)
+	$(UV) sync --frozen --project experiments/external-agents/proxy
+	$(UV) sync --frozen --project experiments/external-agents/crewai
+	$(UV) run --frozen pytest experiments/external-agents/crewai/tests -m pg -s -q
 
 clean: ## Remove caches
 	rm -rf .mypy_cache .ruff_cache .pytest_cache .hypothesis
