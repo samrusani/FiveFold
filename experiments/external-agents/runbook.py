@@ -48,10 +48,15 @@ def manifest(args: argparse.Namespace) -> dict[str, object]:
     if git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("commit tracked changes before making a manifest")
     commit = git("rev-parse", "HEAD")
-    if not args.preflight and git("rev-parse", f"refs/tags/{TAG}^{{commit}}") != commit:
-        raise ValueError(f"check out {TAG} before making a measured-run manifest")
-    if not args.preflight and not args.split_plan:
-        raise ValueError("a measured-run manifest needs the frozen split plans")
+    if not args.preflight:
+        try:
+            tagged = git("rev-parse", "--verify", "--quiet", f"refs/tags/{TAG}^{{commit}}")
+        except subprocess.CalledProcessError:
+            raise ValueError(f"fetch and check out {TAG} to make a measured-run manifest") from None
+        if tagged != commit:
+            raise ValueError(f"check out {TAG} before making a measured-run manifest")
+        if not args.split_plan:
+            raise ValueError("a measured-run manifest needs the frozen split plans")
     prices = file_digest(args.prices)
     price_file = load_price_file(ROOT / prices["file"])
     models = []
@@ -100,7 +105,7 @@ def estimate(args: argparse.Namespace) -> dict[str, str | int]:
         args.cache_write_1h_tokens,
     )
     average = spent / Decimal(args.calibration_episodes)
-    projected = average * args.planned_episodes
+    projected = spent * args.planned_episodes / Decimal(args.calibration_episodes)
     return {
         "calibration_usd": str(spent),
         "calibration_episodes": args.calibration_episodes,

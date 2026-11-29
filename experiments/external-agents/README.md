@@ -106,6 +106,11 @@ Run one disposable namespace per fixture and seed, seed 7 first, then 8
 and 9. Keep each raw JSON report. Record 0027 sets the review period before
 any result is published.
 
+```sh
+uv run --locked python -m fivefold.conformance --fixture "$FIXTURE" --seed "$SEED" \
+  --json > "$RESULT"
+```
+
 ## Save and replay
 
 Save the manifest, frozen plans, dated prices, cassettes or proxy records,
