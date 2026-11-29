@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from fivefold.agents.policy import Mode, ToolCall, scripted_policy
-from fivefold.agents.scripted import ScriptError, call_id, next_call
+from fivefold.agents.scripted import ScriptError, ToolResult, call_id, next_call, replay_calls
 from fivefold.domain.scenario import Scenario, scenario_from_data
 
 Result = dict[str, Any]
@@ -419,6 +420,36 @@ def test_the_model_replays_the_policy_over_the_conversation(scenario: Scenario) 
     wrong = [*messages[:-1], ToolMessage(content="{}", tool_call_id="call-0099")]
     with pytest.raises(ScriptError, match="call-0099"):
         next_call(policy(), wrong)
+
+
+def test_replay_calls_answers_as_next_call_does_over_plain_results(scenario: Scenario) -> None:
+    def policy() -> Any:
+        return scripted_policy(scenario.intents, mode=Mode.GATEWAY)
+
+    assert replay_calls(policy(), []) == ToolCall(
+        "get_quote", {"supplier_id": "S-1", "sku": "W-100"}
+    )
+    quote = {
+        "read_id": "R-0001",
+        "key": "quote/S-1/W-100",
+        "version": 1,
+        "data": {
+            "unit_price_minor": 540,
+            "currency": "USD",
+            "min_quantity": 10,
+            "status": "active",
+        },
+    }
+    results = [ToolResult(call_id(1), None, json.dumps(quote))]
+    assert replay_calls(policy(), results) == ToolCall(
+        "get_quote", {"supplier_id": "S-2", "sku": "W-100"}
+    )
+    named = [ToolResult(call_id(1), "get_quote", quote)]
+    assert replay_calls(policy(), named) == replay_calls(policy(), results)
+    with pytest.raises(ScriptError, match="call-0099"):
+        replay_calls(policy(), [ToolResult("call-0099", None, "{}")])
+    with pytest.raises(ScriptError, match="not get_quote"):
+        replay_calls(policy(), [ToolResult(call_id(1), "get_inventory", "{}")])
 
 
 def test_the_policy_is_a_pure_function_of_the_results(scenario: Scenario) -> None:
