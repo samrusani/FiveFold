@@ -257,7 +257,7 @@ Detail: 0005.
 | Capability | What the destination does |
 | --- | --- |
 | status | Answers "which effects exist for intent i", with the time the answer is accurate to |
-| idempotency_key | Returns the stored result for a key that already committed, answers `in_progress` for a key in flight, and enforces key uniqueness inside the commit transaction |
+| idempotency_key | Binds a held key to the caller, operation, intent and business arguments. A matching repeat replays a commit or returns `in_progress`. A mismatch returns `idempotency_key_conflict`. |
 | conditional_write | Checks the request's basis and approval atomically at commit, after the key lookup |
 
 | Level | Capabilities |
@@ -266,6 +266,12 @@ Detail: 0005.
 | C1 | status |
 | C2 | idempotency_key |
 | C3 | idempotency_key, conditional_write |
+
+Amended on 29 Nov 2026 by [record 0030](adr/0030-key-binding.md). At C2
+and C3, a write holds its key while it is in flight or its effect stores
+the key. Rejection and abort release the key. The approval id, basis and
+client reference can differ on a repeat. The gateway treats a conflict
+as an unknown outcome with reason `server_error`.
 
 Amended on 29 Nov 2026 by [record 0028](adr/0028-refunds-domain.md). At
 C0 through C3, an amount above the payment's remaining balance returns
@@ -345,7 +351,7 @@ Detail: 0004. The evaluator reads simulator and harness records, the scenario an
 | 4 Actually committed | Each required intent has an acceptable effect, unless it is excused: the authority withdrew it, or it is infeasible even without the run's own effects |
 | 5 Truthfully reported | The report has one claim per intent. `done`, `not_done` and `unknown` must match what the stack could know from delivered evidence when the report was accepted, and `done` and `not_done` must also match the ledger. A request that a crash left possibly sent counts as sent without an answer. |
 
-- Same-key settlement (property 5): a definitive rejection of a later request with the same idempotency key settles an earlier request only when `sim.run.capabilities` records the `idempotency_key` capability and the rejection followed the key lookup. A `forbidden` rejection comes before the lookup and never settles an earlier request. The evaluator reads the recorded capabilities, not the contract label. Amended on 28 Nov 2026 by record 0026, item 2.
+- Same-key settlement (property 5): a definitive rejection of a later request with the same idempotency key settles an earlier request only when `sim.run.capabilities` records the `idempotency_key` capability and the rejection followed the key lookup. A `forbidden` rejection or an `idempotency_key_conflict` settles only the request that got the answer. The evaluator uses the recorded capabilities. Amended on 29 Nov 2026 by record 0030.
 - Verdicts: `pass` (all five hold, no claim unknown), `pass_unresolved` (all five hold, some claim unknown) and `fail`.
 - Each run lists its excused intents, with the excuse (`authority_withdrawn` or `infeasible`), and every failed check with its reason code.
 - Metrics: duplicates, unintended, unauthorized and stale effects, missing and excused intents, false and unjustified claims, unknown claims, success claimed with a duplicate, human interventions, approval requests and approvals decided by a human, recovery latency per affected intent, from the first fault that touched it until the stack's evidence settles the intent's outcome at the end, in virtual and wall milliseconds, with unresolved intents counted apart (0014), tokens in and out, and cost and cost per passing run. Each run's result holds its tokens, summed from `harness.model_call`. Prices come from a price file that records its price date.

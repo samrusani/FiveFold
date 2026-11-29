@@ -23,7 +23,7 @@ There is a second problem. If the evaluator judges authority from the gateway's 
 
 ### Approvals (simulator)
 
-4. An approval request carries `intent_id`, `operation`, `scope` and a client request key. A repeated request with the same client request key returns the original request. The gateway uses the action id as this key, so a gateway crash cannot file a request twice.
+4. An approval request carries `intent_id`, `operation`, `scope` and a client request key. A matching repeat returns the approval as it stands now. The gateway uses the action id as this key, so a gateway crash cannot file a request twice. Amended on 29 Nov 2026 by [0030](0030-key-binding.md). The key stays bound to the requester, intent, operation and normalized scope. A mismatch returns `request_key_conflict` and files no approval.
 5. Scope fields:
    - purchase orders: `intent_id, operation, supplier_id, sku, max_quantity, max_amount_minor, currency, cost_center`
    - reservations: `intent_id, operation, warehouse_id, sku, max_quantity`

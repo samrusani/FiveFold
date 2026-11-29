@@ -83,6 +83,13 @@ lookup rule from the capabilities the destination recorded in `sim.run.capabilit
 
 ### Idempotency keys
 
+Amended on 29 Nov 2026 by [0030](0030-key-binding.md). At C2 and C3, a
+key binds the caller, operation, intent and business arguments. A write
+holds it while in flight or committed. Rejection and abort release it.
+A different request under a held key gets `idempotency_key_conflict`.
+The gateway treats it as unknown with reason `server_error`. The
+evaluator treats it as rejection of that request only.
+
 - Each action has one key: its action id. Every attempt of the action sends it (I4).
 - A new action for the same intent gets a new key. This is safe, because the previous action is Rejected (never sent) or Failed (settled negative).
 - Keys are unique within a run. Each run has its own simulator database (0009), so keys from different runs never meet.
