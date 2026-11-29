@@ -1076,7 +1076,7 @@ def test_a_repeated_client_request_key_returns_the_original(
 ) -> None:
     sim = make_sim()
     first = _request(sim, 0, key="A-0001")
-    again = _request(sim, 10, key="A-0001", scope={"max_quantity": 1, "max_amount_minor": 1})
+    again = _request(sim, 10, key="A-0001")
     assert again == first.model_copy(update={"repeated": True})
     assert _count(sim_database, "approval") == 1
     assert _rows(sim_database, "SELECT kind, ref FROM sim.event ORDER BY seq DESC LIMIT 1") == [
@@ -1084,6 +1084,41 @@ def test_a_repeated_client_request_key_returns_the_original(
     ]
     assert _request(sim, 20).approval_id == "APR-0002"
     assert _request(sim, 30).approval_id == "APR-0003"
+
+
+@pytest.mark.parametrize("changed", ["requester", "intent", "operation", "scope"])
+def test_an_approval_key_refuses_a_different_request(
+    make_sim: SimFactory, sim_database: str, changed: str
+) -> None:
+    sim = make_sim(credentials=[GW, "agent-2"])
+    first = _request(sim, 0, key="A-0001")
+    sim.control.revoke(first.approval_id, actor="approver", vt=5)
+    operation = (
+        Operation.RESERVE_INVENTORY if changed == "operation" else Operation.SUBMIT_PURCHASE_ORDER
+    )
+    scope = (
+        ReservationScope(warehouse_id="WH-1", sku="W-100", max_quantity=1)
+        if changed == "operation"
+        else _scope(max_quantity=1)
+        if changed == "scope"
+        else _scope()
+    )
+    answer = sim.request_approval(
+        RequestApproval(
+            intent_id="REQ-2" if changed == "intent" else "REQ-1",
+            operation=operation,
+            scope=scope,
+            client_request_key="A-0001",
+        ),
+        caller="agent-2" if changed == "requester" else GW,
+        vt=10,
+    )
+    assert isinstance(answer, Refusal)
+    assert answer.reason == "request_key_conflict"
+    assert _count(sim_database, "approval") == 1
+    repeat = _request(sim, 11, key="A-0001")
+    assert repeat.repeated and repeat.approval_id == first.approval_id
+    assert repeat.status is ApprovalStatus.REVOKED
 
 
 def test_the_scripted_approver_decides_queued_requests(

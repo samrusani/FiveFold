@@ -375,20 +375,30 @@ class Simulator:
     ) -> ApprovalAnswer | Refusal:
         """File an approval request, which policy decides at once or queues (0002, rule 6).
 
-        A request whose client request key was used before returns the original
-        approval as it stands now, and files nothing (rule 4).
+        A repeat under the same key returns the approval as it stands now. A different
+        requester, intent, operation or scope under that key is refused (0030).
         """
         if not self._allowed(caller):
             return self._forbidden(caller)
+        scope = request.scope.model_dump()
         with self._transaction(vt) as ledger:
             if request.client_request_key is not None:
                 original = ledger.approval_by_request_key(request.client_request_key)
                 if original is not None:
+                    if (
+                        original.requester,
+                        original.intent_id,
+                        original.operation,
+                        original.scope,
+                    ) != (caller, request.intent_id, request.operation, scope):
+                        return Refusal(
+                            reason=RefusalReason.REQUEST_KEY_CONFLICT,
+                            detail="the key belongs to a different approval request",
+                        )
                     ledger.event("approval_repeated", caller, original.approval_id)
                     return self._approval_answer(original, vt, repeated=True)
             approval_id = f"APR-{ledger.next_number('apr'):04d}"
             seq = ledger.event("approval_requested", caller, approval_id)
-            scope = request.scope.model_dump()
             ledger.insert_approval(
                 approval_id,
                 intent_id=request.intent_id,

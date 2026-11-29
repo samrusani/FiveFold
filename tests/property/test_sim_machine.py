@@ -121,6 +121,7 @@ class SimMachine(RuleBasedStateMachine):
         self.served: dict[str, set[int]] = {}
         self.approvals: list[str] = []
         self.scopes: dict[str, PurchaseOrderScope] = {}
+        self.approval_keys: dict[str, tuple[PurchaseOrderScope, str]] = {}
         self.in_flight: dict[int, InFlight] = {}
         """Writes received through the split path, by received seq."""
         self.used: set[str] = set()
@@ -195,11 +196,22 @@ class SimMachine(RuleBasedStateMachine):
             caller=GW,
             vt=self.vt,
         )
+        binding = self.approval_keys.get(key) if key is not None else None
+        if binding is not None and binding[0] != scope:
+            assert (
+                isinstance(answer, Refusal) and answer.reason is RefusalReason.REQUEST_KEY_CONFLICT
+            )
+            return
         assert isinstance(answer, ApprovalAnswer)
-        if answer.approval_id not in self.approvals:
-            self.approvals.append(answer.approval_id)
-            assert isinstance(answer.scope, PurchaseOrderScope)
-            self.scopes[answer.approval_id] = answer.scope
+        if binding is not None:
+            assert answer.repeated and answer.approval_id == binding[1]
+            return
+        assert not answer.repeated and answer.approval_id not in self.approvals
+        self.approvals.append(answer.approval_id)
+        assert answer.scope == scope
+        self.scopes[answer.approval_id] = scope
+        if key is not None:
+            self.approval_keys[key] = (scope, answer.approval_id)
 
     @rule(data=st.data(), approve=st.booleans())
     def decide(self, data: st.DataObject, approve: bool) -> None:
