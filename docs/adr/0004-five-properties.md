@@ -135,10 +135,14 @@ Let `S = max_hop_latency + commit_deadline` (0005). For a write request `q` for 
 | A human attestation naming `e` | `e` committed |
 | A definitive rejection of `q` itself | `q` never commits |
 | A C1 status answer for `i` listing nothing, with `as_of_vt >= s + S` | `q` never commits |
-| When the destination recorded the `idempotency_key` capability, a definitive rejection of a request with the same idempotency key, sent at least `max_hop_latency` after `q`, unless the reason is `forbidden` | `q` never commits |
+| When the destination recorded the `idempotency_key` capability, a definitive rejection of a request with the same idempotency key, sent at least `max_hop_latency` after `q`, unless the reason is `forbidden` or `idempotency_key_conflict` | `q` never commits |
 | A human attestation that `i` is not committed, made at or after `s + S` | `q` never commits |
 
 **Amended on 28 Nov 2026 by [0026, item 2](0026-readings-from-the-v020-audit.md#2-forbidden-as-settlement-evidence-m5).**
+Amended on 29 Nov 2026 by [0030](0030-key-binding.md). A key conflict
+rejects the changed request only. The request that holds the key stays
+unsettled until its own evidence settles it.
+
 The same-key row of the evidence table no longer counts a `forbidden` rejection:
 the destination refuses a caller without a credential before it looks up the
 key, so the answer says nothing about an earlier request with that key. The
