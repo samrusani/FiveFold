@@ -105,7 +105,7 @@ The settle time is S = `max_hop_latency` + D, 10,050 ms by default: a request se
 - At C1, an empty status answer settles a send only when it is accurate to `sent_vt + S`, so declaring a lost request failed takes up to S, about 10 virtual seconds (0005).
 - A human can attest "not committed" only at or after S past the action's latest send (0010, reading 8).
 - An approval that expires at or before a send's time plus S counts as expired, so every approval stops being usable S before it expires: 0.3% of the example scenario's one-hour lifetime (0010, change 4).
-- Retries are at least T apart, and T exceeds `max_hop_latency`, so a definitive rejection of a retry settles the earlier attempts (0005).
+- Retries are at least T apart, and T exceeds `max_hop_latency`, so a definitive rejection of a retry settles the earlier attempts (0005). A `forbidden` rejection does not: the destination refuses it before the key lookup (amended on 28 Nov 2026 by record 0026, item 2).
 
 Scenarios can override each value, and each run records the values it used (0005). If a destination is slower than it promised, the settle rules can conclude "not committed" when a request will still commit. The catalog's contract violations show what then breaks: F5 beyond the deadline at C1, and F10 stale beyond L (0006; 0013).
 
