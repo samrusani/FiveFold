@@ -83,11 +83,13 @@ Each component connects with its own role in the run's database:
 | Role | sim | gw | harness | agent | eval |
 | --- | --- | --- | --- | --- | --- |
 | `ff_sim` | all | none | none | none | none |
-| `ff_gw` | none | all, except UPDATE and DELETE on `action_event` and `report` (0010) | none | none | none |
+| `ff_gw` | none | all, except UPDATE and DELETE on `action_event` and `report` (0010), and DELETE on `action`, `attempt`, `escalation`, `grant` and `tool_call` (0026, item 4) | none | none | none |
 | `ff_harness` | select | none | all | none | none |
 | `ff_agent` | none | none | none | all | none |
 | `ff_eval` | select | select | select | none | all |
 | `ff_viewer` | select | select | select | none | select |
+
+An attempt's answer and an escalation's resolution are write-once: once a field is set, no role changes it (0026, item 4; amended on 28 Nov 2026).
 
 The gateway and the simulator cannot touch each other's tables, so they can never share a database transaction.
 
