@@ -44,6 +44,8 @@ from starlette.types import Message, Receive, Scope, Send
 from fivefold.agents.remote import HttpGatewayConnection, RemoteAgent, RunOver, run_remote_agent
 from fivefold.agents.worker import WorkerEnd
 from fivefold.domain.contracts import Contract
+from fivefold.domain.scenario import Scenario
+from fivefold.faults.plan import FaultInjector
 from fivefold.gateway.admin import GatewayAdmin
 from fivefold.gateway.admin_api import TOKEN_VARIABLE
 from fivefold.gateway.records import ActionResult
@@ -57,12 +59,14 @@ from fivefold.harness.migrations import (
     registry_database,
 )
 from fivefold.harness.registry import forget
+from fivefold.harness.run import drain_window_ms
 from fivefold.harness.scheduler import HostScheduler
 from fivefold.harness.split import __main__ as split_main
 from fivefold.harness.split import lifecycle
 from fivefold.harness.split.__main__ import main
 from fivefold.harness.split.credentials import AGENT, GATEWAY, HARNESS
 from fivefold.harness.split.gateway import AdminFactory, GatewayService, admin_api
+from fivefold.harness.split.hops import SEQ_HEADER, Hops
 from fivefold.harness.split.lifecycle import default_database, end_run, score_run, start_run
 from fivefold.harness.split.rundir import Config, RunDirError, SplitRun, read_run
 from fivefold.harness.split.service import open_run
@@ -1253,7 +1257,15 @@ def test_end_retries_cleanup_after_both_services_have_stopped(
             for service in (gateway, simulator):
                 assert httpx.get(f"{service.url}/health").json()["status"] == "stopped"
             monkeypatch.setattr(lifecycle, "drop_unlogged", original)
+            waits: list[int] = []
+
+            def window(scenario: Scenario) -> int:
+                waits.append(drain_window_ms(scenario))
+                return waits[-1]
+
+            monkeypatch.setattr(lifecycle, "drain_window_ms", window)
             stopped_at = asyncio.run(end())
+            assert waits == [], "a retry waited the drain window again after the services stopped"
             assert read_run(run.directory).ended
             with split.connect() as conn:
                 assert conn.execute("SELECT stopped_vt FROM harness.run_stop").fetchone() == (
@@ -1423,6 +1435,54 @@ def test_stopping_answers_held_tool_calls(split: Split, monkeypatch: pytest.Monk
     finally:
         gateway.stop()
         simulator.stop()
+
+
+def test_the_simulator_refuses_a_gateway_request_whose_wire_body_is_not_the_logged_one(
+    split: Split,
+) -> None:
+    """The simulator served the logged request that `fivefold-seq` named, though it had
+    validated the body on the wire, so another body could pass the checks and a different
+    logged one run. It now matches the wire body to the logged one, as the gateway matches
+    an answer's. A seq out of range, or one the log lacks, is refused with 422 too."""
+    run = split.start("G2", [])
+    opened = open_run(run, split.admin)
+    logged = {"supplier_id": "S-1", "sku": "W-100"}
+    other = {"supplier_id": "S-1", "sku": "W-200"}
+    try:
+        hops = Hops(opened.scheduler, opened.log, FaultInjector())
+        seq = hops.sent(
+            hop="gw_sim",
+            kind="request",
+            sender=GATEWAY,
+            receiver="simulator",
+            api="get_quote",
+            body=logged,
+        ).seq
+    finally:
+        opened.close()
+    simulator = serve(SimulatorService(run, base_dsn=split.admin).app())
+
+    def post(body: dict[str, Any], header: str) -> httpx.Response:
+        headers = {"authorization": f"Bearer {run.secret(GATEWAY)}", SEQ_HEADER: header}
+        return httpx.post(f"{simulator.url}/api/get_quote", json=body, headers=headers)
+
+    try:
+        mismatched = post(other, str(seq))
+        huge = post(logged, str(2**70))
+        unlogged = post(logged, str(seq + 1000))
+        matching = post(logged, str(seq))
+        health = httpx.get(f"{simulator.url}/health").json()
+    finally:
+        simulator.stop()
+    for refused in (mismatched, huge, unlogged):
+        assert refused.status_code == 422, refused.text
+        assert "names no request the gateway sent" in refused.json()["detail"]
+    assert matching.status_code == 200
+    assert matching.json()["answer"] == "fact"
+    assert health["failures"] == 0
+    with split.connect() as conn:
+        reads = conn.execute("SELECT count(*) FROM sim.read_log").fetchone()
+    assert reads == (1,)
 
 
 def test_the_quick_start_agent_places_one_order_in_g2(split: Split) -> None:
