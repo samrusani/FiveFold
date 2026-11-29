@@ -455,16 +455,17 @@ class Ledger:
         state: WriteState = "received",
         outcome_seq: int | None = None,
         effect_id: str | None = None,
+        rejection: Mapping[str, object] | None = None,
     ) -> None:
         """Record a write request that reached the destination, with its outcome if decided.
 
-        Only a replay or `in_progress` is decided on arrival; anything else is in flight.
+        Replays, in-progress answers and key conflicts are recorded on arrival.
         """
         self._conn.execute(
             "INSERT INTO sim.write (received_seq, received_vt, caller, operation, intent_id,"
             " approval_id, args, basis, idempotency_key, key_honoured, client_ref, deadline_vt,"
-            " deadline_waived, state, outcome_seq, outcome_vt, effect_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " deadline_waived, state, outcome_seq, outcome_vt, effect_id, rejection)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 write.received_seq,
                 self.vt,
@@ -483,6 +484,7 @@ class Ledger:
                 outcome_seq,
                 None if outcome_seq is None else self.vt,
                 effect_id,
+                None if rejection is None else Jsonb(dict(rejection)),
             ),
         )
 
@@ -509,14 +511,16 @@ class Ledger:
             ),
         )
 
-    def key_in_flight(self, idempotency_key: str) -> bool:
-        """Whether a write with this honoured key is in flight."""
-        row = self._one(
-            "SELECT EXISTS (SELECT 1 FROM sim.write WHERE idempotency_key = %s"
-            " AND key_honoured AND state = 'received')",
-            (idempotency_key,),
-        )
-        return bool(row[0])
+    def held_write_by_key(self, idempotency_key: str) -> WriteRow | None:
+        """The committed or in-flight write that holds this key (0030)."""
+        row = self._conn.execute(
+            _WRITE + " WHERE received_seq = COALESCE("
+            " (SELECT received_seq FROM sim.effect WHERE idempotency_key = %s),"
+            " (SELECT received_seq FROM sim.write WHERE idempotency_key = %s"
+            " AND key_honoured AND state = 'received'))",
+            (idempotency_key, idempotency_key),
+        ).fetchone()
+        return None if row is None else _write(row)
 
     def overdue_writes(self) -> list[WriteRow]:
         """Writes in flight past their deadline, unless a fault waived it, oldest first."""

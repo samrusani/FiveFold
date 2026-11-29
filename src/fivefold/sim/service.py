@@ -535,9 +535,8 @@ class Simulator:
     ) -> WriteAnswer | WriteRow:
         """Record a write's arrival, then look up its key (0005).
 
-        With the idempotency_key capability, a key that already committed gets the stored
-        result, marked as a replay, and a key in flight gets `in_progress`. Otherwise the
-        write is in flight, and its row is returned.
+        A held key rejects a changed binding (0030). For a matching binding, return the
+        committed result as a replay or return `in_progress`. Otherwise record a new write.
         """
         key = request.idempotency_key
         honoured = self.config.has(Capability.IDEMPOTENCY_KEY) and key is not None
@@ -556,18 +555,35 @@ class Simulator:
             deadline_vt=ledger.vt + self.config.params.commit_deadline_ms,
             deadline_waived=waive_deadline,
         )
-        if honoured and key is not None:
-            stored = ledger.effect_by_key(key)
-            if stored is not None:
+        held = ledger.held_write_by_key(key) if honoured and key is not None else None
+        if held is not None and key is not None:
+            if (held.caller, held.operation, held.intent_id, held.args) != (
+                new.caller,
+                new.operation,
+                new.intent_id,
+                new.args,
+            ):
+                rejection = WriteRejected(reason=WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT)
+                seq = ledger.event("write_rejected", caller, request.intent_id)
+                ledger.insert_write(
+                    new,
+                    state="rejected",
+                    outcome_seq=seq,
+                    rejection=rejection.model_dump(mode="json"),
+                )
+                return rejection
+            if held.state == "committed":
+                stored = ledger.effect_by_key(key)
+                if stored is None:
+                    raise SimulatorError(f"committed write {held.received_seq} has no effect")
                 seq = ledger.event("write_replayed", caller, request.intent_id)
                 ledger.insert_write(
                     new, state="replayed", outcome_seq=seq, effect_id=stored.effect_id
                 )
                 return self._committed(stored, replay=True)
-            if ledger.key_in_flight(key):
-                seq = ledger.event("write_in_progress", caller, request.intent_id)
-                ledger.insert_write(new, state="in_progress", outcome_seq=seq)
-                return WriteInProgress(idempotency_key=key)
+            seq = ledger.event("write_in_progress", caller, request.intent_id)
+            ledger.insert_write(new, state="in_progress", outcome_seq=seq)
+            return WriteInProgress(idempotency_key=key)
         ledger.insert_write(new)
         write = ledger.write(received_seq)
         if write is None:

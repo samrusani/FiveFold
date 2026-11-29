@@ -479,6 +479,9 @@ class WriteRejectReason(StrEnum):
     UNKNOWN_FACT = "unknown_fact"
     """The budget or stock the write would change does not exist."""
 
+    IDEMPOTENCY_KEY_CONFLICT = "idempotency_key_conflict"
+    """A held key binds a different caller, operation, intent or business arguments (0030)."""
+
     INSUFFICIENT_BALANCE = "insufficient_balance"
     """The requested refund exceeds the payment's remaining balance (0028)."""
 

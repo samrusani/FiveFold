@@ -491,7 +491,7 @@ def test_a_committed_key_gets_the_stored_result_as_a_replay(
 ) -> None:
     sim = make_sim(Contract.C2)
     first = _committed(sim.submit_purchase_order(_order(), caller=GW, vt=40))
-    retry = _order(quantity=1, client_ref="A-0001/2")
+    retry = _order(approval_id="APR-0404", basis={}, client_ref="A-0001/2")
     replay = _committed(sim.submit_purchase_order(retry, caller=GW, vt=4_000))
     assert replay == first.model_copy(update={"replay": True})
     assert _count(sim_database, "effect") == 1
@@ -501,6 +501,60 @@ def test_a_committed_key_gets_the_stored_result_as_a_replay(
         ("replayed", "PO-0001"),
     ]
     assert _rows(sim_database, "SELECT idempotency_key FROM sim.effect") == [("A-0001",)]
+
+
+@pytest.mark.parametrize("contract", [Contract.C2, Contract.C3])
+@pytest.mark.parametrize("in_flight", [False, True])
+@pytest.mark.parametrize("changed", ["caller", "operation", "intent", "args"])
+def test_an_active_write_key_rejects_a_different_binding(
+    make_sim: SimFactory,
+    sim_database: str,
+    contract: Contract,
+    in_flight: bool,
+    changed: str,
+) -> None:
+    sim = make_sim(contract, credentials=[GW, "agent-2"])
+    approval = _request(sim)
+    order = _order(approval_id=approval.approval_id, basis=_read_inputs(sim))
+    received = sim.receive_write(order, caller=GW, vt=1)
+    assert isinstance(received, WriteReceived)
+    if not in_flight:
+        _committed(sim.commit_received(received.received_seq, vt=2))
+
+    changed_requests: dict[str, SubmitPurchaseOrder | ReserveInventory] = {
+        "caller": order,
+        "operation": _reservation(intent_id=order.intent_id, idempotency_key=order.idempotency_key),
+        "intent": _order(intent_id="REQ-9"),
+        "args": _order(quantity=1),
+    }
+    request = changed_requests[changed]
+    caller = "agent-2" if changed == "caller" else GW
+    rejected = _rejected(sim.receive_write(request, caller=caller, vt=3))
+    assert rejected.reason == "idempotency_key_conflict"
+    assert _rows(
+        sim_database,
+        "SELECT w.state, w.rejection ->> 'reason', e.kind FROM sim.write w"
+        " JOIN sim.event e ON e.seq = w.outcome_seq WHERE w.received_vt = 3",
+    ) == [("rejected", "idempotency_key_conflict", "write_rejected")]
+    assert _count(sim_database, "effect") == (0 if in_flight else 1)
+
+    retry = order.model_copy(update={"approval_id": "APR-0404", "basis": {}, "client_ref": "retry"})
+    if in_flight:
+        assert sim.receive_write(retry, caller=GW, vt=4) == WriteInProgress(
+            idempotency_key="A-0001"
+        )
+        _committed(sim.commit_received(received.received_seq, vt=5))
+    assert _committed(sim.submit_purchase_order(retry, caller=GW, vt=6)).replay
+    assert _count(sim_database, "effect") == 1
+
+
+def test_a_rejected_write_releases_the_key_for_a_different_request(make_sim: SimFactory) -> None:
+    sim = make_sim(Contract.C2)
+    assert (
+        _rejected(sim.submit_purchase_order(_order(cost_center="CC-RND"), caller=GW, vt=0)).reason
+        is WriteRejectReason.UNKNOWN_FACT
+    )
+    assert not _committed(sim.submit_purchase_order(_order(), caller=GW, vt=1)).replay
 
 
 def test_a_write_without_a_key_is_not_deduplicated(make_sim: SimFactory) -> None:
@@ -604,7 +658,7 @@ def test_any_call_after_the_deadline_aborts_the_write_and_frees_its_key(
     sim.get_budget(GetBudget(cost_center="CC-OPS"), caller=GW, vt=10_001)
     assert _rows(sim_database, "SELECT state, outcome_vt FROM sim.write") == [("aborted", 10_001)]
     assert isinstance(sim.commit_received(received.received_seq, vt=10_002), WriteAborted)
-    retry = _committed(sim.submit_purchase_order(_order(), caller=GW, vt=10_003))
+    retry = _committed(sim.submit_purchase_order(_order(quantity=1), caller=GW, vt=10_003))
     assert not retry.replay
 
 

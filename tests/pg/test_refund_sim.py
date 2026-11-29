@@ -433,16 +433,15 @@ def test_a_committed_key_gets_the_stored_result_as_a_replay(
 
 
 @pytest.mark.parametrize("contract", [Contract.C2, Contract.C3])
-def test_a_reused_key_with_a_changed_amount_gets_the_original_result(
+def test_a_reused_refund_key_with_a_changed_amount_is_rejected(
     make_refund_sim: SimFactory, sim_database: str, contract: Contract
 ) -> None:
-    """The destination keys on the key alone. Changed terms are a separate proposal (0028)."""
     sim = make_refund_sim(contract)
-    first = _committed(sim.submit_refund(_ready(sim, contract), caller=GW, vt=0))
+    _committed(sim.submit_refund(_ready(sim, contract), caller=GW, vt=0))
     changed = _refund(basis=_read_basis(sim), amount_minor=1_000)
-    again = _committed(sim.submit_refund(changed, caller=GW, vt=10))
-    assert again == first.model_copy(update={"replay": True})
-    assert again.args["amount_minor"] == 4_500
+    rejected = _rejected(sim.submit_refund(changed, caller=GW, vt=10))
+    assert rejected.reason is WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT
+    assert _count(sim_database, "effect") == 1
     assert _remaining(sim_database) == 7_500
 
 
