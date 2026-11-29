@@ -484,6 +484,7 @@ def _insert_write(
     state: str = "received",
     outcome_seq: int | None = None,
     effect_id: str | None = None,
+    quantity: int = ORDER.quantity,
 ) -> int:
     seq = _event(conn, "write_received", vt, actor="gateway")
     conn.execute(
@@ -495,7 +496,7 @@ def _insert_write(
         (
             seq,
             vt,
-            Jsonb(ORDER_ARGS),
+            Jsonb({**ORDER_ARGS, "quantity": quantity}),
             Jsonb(ORDER.basis),
             key,
             honoured,
@@ -568,6 +569,28 @@ def test_a_write_replays_only_the_effect_of_its_key(
             state="replayed",
             outcome_seq=_event(admin, "write_replayed", 0),
             effect_id="PO-0001",
+        )
+
+
+@pytest.mark.parametrize("state", ["in_progress", "replayed"])
+def test_a_write_answer_cannot_borrow_a_key_with_a_different_binding(
+    make_sim: SimFactory, admin: Connection, state: str
+) -> None:
+    sim = make_sim(Contract.C2)
+    effect_id = None
+    if state == "replayed":
+        result = sim.submit_purchase_order(ORDER, vt=0, caller="gateway")
+        assert isinstance(result, WriteCommitted)
+        effect_id = result.effect_id
+    else:
+        _insert_write(admin)
+    with pytest.raises(psycopg.errors.RaiseException, match="bound request"), admin.transaction():
+        _insert_write(
+            admin,
+            state=state,
+            outcome_seq=_event(admin, f"write_{state}", 0),
+            effect_id=effect_id,
+            quantity=1,
         )
 
 
