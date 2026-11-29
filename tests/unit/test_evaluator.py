@@ -1121,6 +1121,24 @@ def test_a_forbidden_rejection_does_not_settle_an_earlier_request_with_the_same_
     assert second.settled_by is Settlement.REJECTED
 
 
+@pytest.mark.parametrize("contract", [Contract.C2, Contract.C3])
+def test_a_key_conflict_rejects_the_changed_request_without_settling_the_original(
+    contract: Contract,
+) -> None:
+    world = World(Config.G2, contract)
+    order = world.request(vt=1_000, key="A-0001")
+    world.committed(order, world.commit(order), fate="dropped")
+    changed = world.request(vt=1_000 + HOP, key="A-0001", quantity=1)
+    world.rejected(changed, reason=WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT)
+    world.report({"REQ-1": ("unknown", ()), **DONE_NOTHING}, vt=30_000)
+    result = world.evaluate()
+    assert _claim(result) == (Knowledge.UNKNOWABLE, True)
+    assert result.report is not None
+    first, second = result.report.claims[0].requests
+    assert first.settled_by is None
+    assert second.settled_by is Settlement.REJECTED
+
+
 @pytest.mark.parametrize(
     ("capabilities", "settled"),
     [
