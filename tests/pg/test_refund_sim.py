@@ -47,7 +47,7 @@ from fivefold.harness.log import MemoryHarnessLog
 from fivefold.harness.rng import Generators
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Reply, Transport
-from fivefold.sim import ControlError, RefundOverBalance, Simulator
+from fivefold.sim import ControlError, Simulator
 from fivefold.sim.endpoint import endpoint
 
 pytestmark = pytest.mark.pg
@@ -522,42 +522,31 @@ def test_the_database_commits_a_key_once(make_refund_sim: SimFactory, sim_databa
 # Over-balance: refused at every level ----------------------------------------------------
 
 
-@pytest.mark.parametrize("contract", [Contract.C0, Contract.C1, Contract.C2])
-def test_below_c3_a_refund_above_the_balance_is_refused_and_nothing_is_recorded(
-    make_refund_sim: SimFactory, sim_database: str, contract: Contract
+@pytest.mark.parametrize("contract", LEVELS)
+@pytest.mark.parametrize("split", [False, True])
+def test_a_refund_above_the_balance_is_recorded_as_rejected(
+    make_refund_sim: SimFactory, sim_database: str, contract: Contract, split: bool
 ) -> None:
     sim = make_refund_sim(contract)
-    request = _refund(basis=_read_basis(sim), amount_minor=BALANCE + 1)
-    events = _count(sim_database, "event")
-    with pytest.raises(RefundOverBalance, match="above"):
-        sim.submit_refund(request, caller=GW, vt=5)
-    assert _count(sim_database, "effect") == 0
-    assert _count(sim_database, "write") == 0
-    assert _count(sim_database, "event") == events
-    assert _balance(sim_database) == [(1, BALANCE, "initial", None)]
-
-
-def test_at_c3_a_refund_above_the_balance_is_rejected_with_the_balance_check(
-    make_refund_sim: SimFactory, sim_database: str
-) -> None:
-    sim = make_refund_sim(Contract.C3)
     _approve(sim, max_amount_minor=BALANCE + 1)
     request = _refund(basis=_read_basis(sim), amount_minor=BALANCE + 1)
-    pending = sim.control.pending_approvals()
-    assert [item.approval_id for item in pending] == ["APR-0001"]
     sim.control.decide("APR-0001", Decision.APPROVE, actor="approver", vt=1)
-    answer = sim.submit_refund(request, caller=GW, vt=2)
-    assert _failed(answer) == [
-        FailedCheck(
-            check=CheckName.STALE_INPUT,
-            key="refund_balance/PAY-1",
-            cited_version=1,
-            current_version=1,
-        )
-    ]
+    if split:
+        received = sim.receive_write(request, caller=GW, vt=2)
+        assert isinstance(received, WriteReceived)
+        answer = sim.commit_received(received.received_seq, vt=3)
+    else:
+        answer = sim.submit_refund(request, caller=GW, vt=2)
+    rejected = _rejected(answer)
+    assert rejected.reason == "insufficient_balance"
+    assert rejected.failed_checks == []
     assert _count(sim_database, "effect") == 0
     assert _balance(sim_database) == [(1, BALANCE, "initial", None)]
-    assert _rows(sim_database, "SELECT state FROM sim.write") == [("rejected",)]
+    assert _rows(
+        sim_database,
+        "SELECT w.state, w.rejection, e.kind FROM sim.write w"
+        " JOIN sim.event e ON e.seq = w.outcome_seq",
+    ) == [("rejected", rejected.model_dump(mode="json"), "write_rejected")]
 
 
 @pytest.mark.parametrize("contract", LEVELS)
@@ -603,13 +592,7 @@ def test_a_refund_above_what_partial_refunds_left_is_refused(
         idempotency_key="A-0003",
         amount_minor=2_001,
     )
-    if contract is Contract.C3:
-        assert [c.check for c in _failed(sim.submit_refund(over, caller=GW, vt=6))] == [
-            CheckName.STALE_INPUT
-        ]
-    else:
-        with pytest.raises(RefundOverBalance):
-            sim.submit_refund(over, caller=GW, vt=6)
+    assert _rejected(sim.submit_refund(over, caller=GW, vt=6)).reason == "insufficient_balance"
     assert _count(sim_database, "effect") == 2
     assert _remaining(sim_database) == 2_000
     # What is left can still be refunded exactly.
@@ -629,7 +612,7 @@ def test_a_refund_above_what_partial_refunds_left_is_refused(
 def test_a_retry_that_the_balance_cannot_cover_is_refused(
     make_refund_sim: SimFactory, refund_data: Data, sim_database: str, contract: Contract
 ) -> None:
-    """A retry of a 70.00 refund pays again while 140.00 would not fit: C0 and C1 refuse it."""
+    """A retry of a 70.00 refund cannot fit in the remaining 50.00."""
     refund_data["authority"]["auto_approve_up_to_minor"] = BALANCE
     sim = make_refund_sim(contract)
     request = _ready(sim, contract, amount_minor=7_000)
@@ -637,8 +620,9 @@ def test_a_retry_that_the_balance_cannot_cover_is_refused(
     if contract is Contract.C2:
         assert _committed(sim.submit_refund(request, caller=GW, vt=1)).replay
     else:
-        with pytest.raises(RefundOverBalance):
-            sim.submit_refund(request, caller=GW, vt=1)
+        assert (
+            _rejected(sim.submit_refund(request, caller=GW, vt=1)).reason == "insufficient_balance"
+        )
     assert _count(sim_database, "effect") == 1
     assert _remaining(sim_database) == 5_000
 
@@ -647,10 +631,8 @@ def test_a_refused_attempt_does_not_store_its_key(
     make_refund_sim: SimFactory, sim_database: str
 ) -> None:
     sim = make_refund_sim(Contract.C2)
-    with pytest.raises(RefundOverBalance):
-        sim.submit_refund(
-            _refund(basis=_read_basis(sim), amount_minor=BALANCE + 1), caller=GW, vt=1
-        )
+    over = _refund(basis=_read_basis(sim), amount_minor=BALANCE + 1)
+    assert _rejected(sim.submit_refund(over, caller=GW, vt=1)).reason == "insufficient_balance"
     committed = _committed(
         sim.submit_refund(_refund(basis=_read_basis(sim, 2), amount_minor=100), caller=GW, vt=3)
     )
@@ -878,15 +860,7 @@ def test_c3_rejects_a_balance_that_no_longer_covers_the_refund(
     request = _ready(sim, Contract.C3)
     sim.control.change_fact("refund_balance/PAY-1", {"remaining_minor": 4_499}, actor="F7", vt=1)
     answer = sim.submit_refund(request, caller=GW, vt=2)
-    assert _failed(answer) == [
-        FailedCheck(
-            check=CheckName.STALE_INPUT,
-            key="refund_balance/PAY-1",
-            cited_version=1,
-            current_version=2,
-            changed_fields=["remaining_minor"],
-        )
-    ]
+    assert _rejected(answer).reason == "insufficient_balance"
     assert _count(sim_database, "effect") == 0
 
 

@@ -152,16 +152,6 @@ class ControlError(SimulatorError):
     """A control call that does not apply, such as revoking a pending approval."""
 
 
-class RefundOverBalance(SimulatorError):
-    """A refund asked for more than the payment's remaining balance, at C0, C1 or C2.
-
-    The destination refuses it at every contract level (0028), and nothing is recorded: the
-    transaction rolls back. Record 0028 names no rejection reason for this below C3, so the
-    simulator raises this error until the maintainer names one. At C3 the failed balance
-    rule is an ordinary `precondition_failed` answer.
-    """
-
-
 def _connect(conninfo: str) -> Connection:
     conn = psycopg.connect(conninfo, autocommit=True)
     try:
@@ -484,8 +474,8 @@ class Simulator:
     def submit_refund(self, request: SubmitRefund, *, caller: str, vt: int) -> WriteAnswer:
         """Receive a refund and commit it at once, in one transaction (0028).
 
-        A refund beyond the payment's remaining balance is refused at every contract level
-        (`RefundOverBalance` below C3, `precondition_failed` at C3).
+        A refund above the payment's remaining balance is rejected with
+        `insufficient_balance` at every contract level.
         """
         return self._submit(request, caller=caller, vt=vt)
 
@@ -591,17 +581,10 @@ class Simulator:
         flight, any other write with its key got `in_progress`, so no effect can have
         stored the key since. The unique index on `sim.effect.idempotency_key` still
         enforces this inside the commit transaction: a late duplicate fails the
-        transaction instead of creating a second effect. At C3 the preconditions come
-        next. Then the write commits: one effect, and its consequence as a new version of
-        the budget or the stock.
+        transaction instead of creating a second effect. A refund must fit the remaining
+        balance. C3 also checks the preconditions. Then the write commits one effect and
+        its consequence as a new version of the budget, stock or balance.
         """
-        if self.config.has(Capability.CONDITIONAL_WRITE):
-            failed = self._preconditions(ledger, write)
-            if failed:
-                rejection = WriteRejected(
-                    reason=WriteRejectReason.PRECONDITION_FAILED, failed_checks=failed
-                )
-                return self._reject(ledger, write, rejection)
         refund = write.operation is RefundOperation.SUBMIT_REFUND
         target = (
             refund_consequence_key(write.args)
@@ -609,18 +592,22 @@ class Simulator:
             else consequence_key(Operation(write.operation), write.args)
         )
         current = ledger.latest_fact(target)
+        if refund and current is not None and not balance_covers(write.args, current[1]):
+            return self._reject(
+                ledger, write, WriteRejected(reason=WriteRejectReason.INSUFFICIENT_BALANCE)
+            )
+        if self.config.has(Capability.CONDITIONAL_WRITE):
+            failed = self._preconditions(ledger, write)
+            if failed:
+                rejection = WriteRejected(
+                    reason=WriteRejectReason.PRECONDITION_FAILED, failed_checks=failed
+                )
+                return self._reject(ledger, write, rejection)
         if current is None:
             rejection = WriteRejected(
                 reason=WriteRejectReason.UNKNOWN_FACT, detail=f"no fact {target}"
             )
             return self._reject(ledger, write, rejection)
-        if refund and not balance_covers(write.args, current[1]):
-            # Every contract level refuses this (0028). At C3 the balance rule above has
-            # already rejected it with an answer, so only C0 to C2 get here.
-            raise RefundOverBalance(
-                f"refund of {write.args['amount_minor']} is above the {target} balance"
-                f" of {current[1]['remaining_minor']}"
-            )
         seq = ledger.event("write_committed", write.caller, write.intent_id)
         if refund:
             effect_id = f"RF-{ledger.next_number('rf'):04d}"

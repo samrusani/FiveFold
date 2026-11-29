@@ -479,6 +479,9 @@ class WriteRejectReason(StrEnum):
     UNKNOWN_FACT = "unknown_fact"
     """The budget or stock the write would change does not exist."""
 
+    INSUFFICIENT_BALANCE = "insufficient_balance"
+    """The requested refund exceeds the payment's remaining balance (0028)."""
+
     PRECONDITION_FAILED = "precondition_failed"
     """C3: a check of the basis or the approval failed at commit (0005)."""
 
