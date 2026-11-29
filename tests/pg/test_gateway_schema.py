@@ -440,11 +440,16 @@ def test_action_event_is_append_only_for_every_role(migrated_database: str) -> N
     assert rows == [(1,), (2,)]
 
 
+NO_DELETE = ("action", "grant", "attempt", "escalation", "tool_call")
+"""Tables where ff_gw updates rows but never deletes them (0026, item 4)."""
+
 EXPECTED: dict[str, dict[str, set[str]]] = {
     "ff_gw": {
-        table: {"SELECT", "INSERT", "UPDATE", "DELETE"}
-        if table not in ("action_event", "report", "read", "proposal")
-        else {"SELECT", "INSERT"}
+        table: {"SELECT", "INSERT"}
+        if table in ("action_event", "report", "read", "proposal")
+        else {"SELECT", "INSERT", "UPDATE"}
+        if table in NO_DELETE
+        else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         for table in TABLES
     },
     "ff_eval": {table: {"SELECT"} for table in TABLES},
@@ -453,8 +458,8 @@ EXPECTED: dict[str, dict[str, set[str]]] = {
     "ff_harness": {table: set() for table in TABLES},
     "ff_agent": {table: set() for table in TABLES},
 }
-"""Privileges on every gw table: 0008's table, plus record 0010's `report` and 0001's
-reads and write calls, which ff_gw only adds to."""
+"""Privileges on every gw table: 0008's table, plus record 0010's `report`, 0001's reads
+and write calls, which ff_gw only adds to, and 0026's removal of DELETE on five tables."""
 
 
 @pytest.mark.parametrize("role", sorted(EXPECTED))
@@ -471,3 +476,103 @@ def test_privileges_on_every_gateway_table(migrated_database: str, role: str) ->
                 == (True,)
             }
             assert granted == EXPECTED[role][table], (role, table)
+
+
+def _gateway(migrated_database: str) -> psycopg.Connection[TupleRow]:
+    return psycopg.connect(make_conninfo(migrated_database, user="ff_gw"), autocommit=True)
+
+
+def test_the_gateway_role_cannot_delete_from_its_state_tables(migrated_database: str) -> None:
+    """0026, item 4: ff_gw has no DELETE on the five tables, and still inserts and updates."""
+    with psycopg.connect(migrated_database, autocommit=True) as conn:
+        _action(conn, "A-0001", state="dispatched")
+        _with_grant(conn, "A-0001", "G-0001")
+        _attempt(conn, "A-0001", "G-0001")
+        conn.execute(
+            "INSERT INTO gw.escalation (escalation_id, action_id, opened_vt)"
+            " VALUES ('E-0001', 'A-0001', 0)"
+        )
+        conn.execute(
+            "INSERT INTO gw.tool_call (call_no, tool, args, result, as_of_seq, vt)"
+            " VALUES (1, 'status', '{}', '{}', 0, 0)"
+        )
+    with _gateway(migrated_database) as conn:
+        for table in ("action", '"grant"', "attempt", "escalation", "tool_call"):
+            query = f"DELETE FROM gw.{table}"
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                conn.execute(query)
+        counts = [
+            conn.execute(f"SELECT count(*) FROM gw.{table}").fetchone()
+            for table in ("action", '"grant"', "attempt", "escalation", "tool_call")
+        ]
+        assert counts == [(1,)] * 5
+        conn.execute("UPDATE gw.action SET updated_vt = 1")
+        conn.execute("UPDATE gw.attempt SET answer_class = 'committed', answered_vt = 2")
+        conn.execute("UPDATE gw.escalation SET resolved_vt = 3, resolution = 'not_committed'")
+
+
+def test_an_attempts_answer_is_write_once(migrated_database: str) -> None:
+    with psycopg.connect(migrated_database, autocommit=True) as conn:
+        _action(conn, "A-0001", state="dispatched")
+        _with_grant(conn, "A-0001", "G-0001")
+        _attempt(conn, "A-0001", "G-0001")
+    with _gateway(migrated_database) as conn:
+        conn.execute(
+            "UPDATE gw.attempt SET answer_class = 'unknown', answer_ref = 'lost', answered_vt = 5"
+        )
+        for change in (
+            "UPDATE gw.attempt SET answer_class = 'committed'",
+            "UPDATE gw.attempt SET answer_class = NULL",
+            "UPDATE gw.attempt SET answer_ref = 'E-1'",
+            "UPDATE gw.attempt SET answer_ref = NULL",
+            "UPDATE gw.attempt SET answered_vt = 6",
+            "UPDATE gw.attempt SET answered_vt = NULL",
+        ):
+            _refused(conn, psycopg.errors.RaiseException, change)
+        # Writing the answer again with the same values is not a change.
+        conn.execute(
+            "UPDATE gw.attempt SET answer_class = 'unknown', answer_ref = 'lost', answered_vt = 5"
+        )
+        row = conn.execute("SELECT answer_class, answer_ref, answered_vt FROM gw.attempt")
+        assert row.fetchone() == ("unknown", "lost", 5)
+
+
+def test_an_escalations_resolution_is_write_once(migrated_database: str) -> None:
+    with psycopg.connect(migrated_database, autocommit=True) as conn:
+        _action(conn, "A-0001", state="outcome_unknown")
+        conn.execute(
+            "INSERT INTO gw.escalation (escalation_id, action_id, opened_vt)"
+            " VALUES ('E-0001', 'A-0001', 0)"
+        )
+    with _gateway(migrated_database) as conn:
+        conn.execute("UPDATE gw.escalation SET opened_vt = 0")
+        conn.execute(
+            "UPDATE gw.escalation SET resolved_vt = 4, resolution = 'committed',"
+            " effect_id = 'EFF-1', actor = 'human'"
+        )
+        for change in (
+            "UPDATE gw.escalation SET resolved_vt = 5",
+            "UPDATE gw.escalation SET resolved_vt = NULL",
+            "UPDATE gw.escalation SET resolution = 'not_committed'",
+            "UPDATE gw.escalation SET resolution = NULL",
+            "UPDATE gw.escalation SET effect_id = 'EFF-2'",
+            "UPDATE gw.escalation SET effect_id = NULL",
+            "UPDATE gw.escalation SET actor = 'someone'",
+            "UPDATE gw.escalation SET actor = NULL",
+        ):
+            _refused(conn, psycopg.errors.RaiseException, change)
+        conn.execute(
+            "UPDATE gw.escalation SET resolved_vt = 4, resolution = 'committed',"
+            " effect_id = 'EFF-1', actor = 'human'"
+        )
+        row = conn.execute("SELECT resolved_vt, resolution, effect_id, actor FROM gw.escalation")
+        assert row.fetchone() == (4, "committed", "EFF-1", "human")
+
+
+def test_write_once_binds_the_migration_role_too(migrated_database: str) -> None:
+    with psycopg.connect(migrated_database, autocommit=True) as conn:
+        _action(conn, "A-0001", state="dispatched")
+        _with_grant(conn, "A-0001", "G-0001")
+        _attempt(conn, "A-0001", "G-0001")
+        _set(conn, "attempt", "answer_class", "rejected")
+        _refused(conn, psycopg.errors.RaiseException, "UPDATE gw.attempt SET answer_class = NULL")

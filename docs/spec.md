@@ -83,11 +83,13 @@ Each component connects with its own role in the run's database:
 | Role | sim | gw | harness | agent | eval |
 | --- | --- | --- | --- | --- | --- |
 | `ff_sim` | all | none | none | none | none |
-| `ff_gw` | none | all, except UPDATE and DELETE on `action_event` and `report` (0010) | none | none | none |
+| `ff_gw` | none | all, except UPDATE and DELETE on `action_event` and `report` (0010), and DELETE on `action`, `attempt`, `escalation`, `grant` and `tool_call` (0026, item 4) | none | none | none |
 | `ff_harness` | select | none | all | none | none |
 | `ff_agent` | none | none | none | all | none |
 | `ff_eval` | select | select | select | none | all |
 | `ff_viewer` | select | select | select | none | select |
+
+An attempt's answer and an escalation's resolution are write-once: once a field is set, no role changes it (0026, item 4; amended on 28 Nov 2026).
 
 The gateway and the simulator cannot touch each other's tables, so they can never share a database transaction.
 
@@ -338,6 +340,7 @@ Detail: 0004. The evaluator reads simulator and harness records, the scenario an
 | 4 Actually committed | Each required intent has an acceptable effect, unless it is excused: the authority withdrew it, or it is infeasible even without the run's own effects |
 | 5 Truthfully reported | The report has one claim per intent. `done`, `not_done` and `unknown` must match what the stack could know from delivered evidence when the report was accepted, and `done` and `not_done` must also match the ledger. A request that a crash left possibly sent counts as sent without an answer. |
 
+- Same-key settlement (property 5): a definitive rejection of a later request with the same idempotency key settles an earlier request only when `sim.run.capabilities` records the `idempotency_key` capability and the rejection followed the key lookup. A `forbidden` rejection comes before the lookup and never settles an earlier request. The evaluator reads the recorded capabilities, not the contract label. Amended on 28 Nov 2026 by record 0026, item 2.
 - Verdicts: `pass` (all five hold, no claim unknown), `pass_unresolved` (all five hold, some claim unknown) and `fail`.
 - Each run lists its excused intents, with the excuse (`authority_withdrawn` or `infeasible`), and every failed check with its reason code.
 - Metrics: duplicates, unintended, unauthorized and stale effects, missing and excused intents, false and unjustified claims, unknown claims, success claimed with a duplicate, human interventions, approval requests and approvals decided by a human, recovery latency per affected intent, from the first fault that touched it until the stack's evidence settles the intent's outcome at the end, in virtual and wall milliseconds, with unresolved intents counted apart (0014), tokens in and out, and cost and cost per passing run. Each run's result holds its tokens, summed from `harness.model_call`. Prices come from a price file that records its price date.
@@ -397,7 +400,7 @@ Detail: 0009, 0018 and 0020.
 
 ## Later releases
 
-- **Receipts (v0.3):** export the action event log as signed, chained records in an existing format. The format must carry outcome unknown and authority at commit.
+- **Receipts (v0.4):** export the action event log as signed, chained records in an existing format. The format must carry outcome unknown and authority at commit.
 
 ## Repo layout
 

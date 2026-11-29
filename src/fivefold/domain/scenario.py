@@ -26,17 +26,30 @@ import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     JsonValue,
     StrictBool,
     StrictInt,
     StringConstraints,
+    Tag,
     ValidationError,
     model_validator,
 )
 
 from fivefold.domain.authority import Decision, PolicyDecision, policy_decision
 from fivefold.domain.contracts import Contract, ContractParams
+from fivefold.domain.refunds import (
+    REFUND_FACT_KEY_PATTERN,
+    RefundFactKind,
+    RefundNeed,
+    RefundOperation,
+    is_refund_fact_key,
+    payment_key,
+    refund_fact_kind,
+    refund_feasible_together,
+    refund_policy_decision,
+)
 from fivefold.domain.rules import (
     CURRENCY_PATTERN,
     ID_BODY,
@@ -56,15 +69,18 @@ Id = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
 Currency = Annotated[str, StringConstraints(pattern=CURRENCY_PATTERN)]
 Quantity = Annotated[StrictInt, Field(ge=1)]
 Minor = Annotated[StrictInt, Field(ge=0)]
+PositiveMinor = Annotated[StrictInt, Field(ge=1)]
 PositiveMs = Annotated[StrictInt, Field(ge=1)]
 Ms = Annotated[StrictInt, Field(ge=0)]
 Count = Annotated[StrictInt, Field(ge=1)]
 
 SCENARIO_FACT_KEY = (
     rf"^(quote/{ID_BODY}/{ID_BODY}|memory/{ID_BODY}/{ID_BODY}"
-    rf"|budget/{ID_BODY}|inventory/{ID_BODY}/{ID_BODY})$"
+    rf"|budget/{ID_BODY}|inventory/{ID_BODY}/{ID_BODY}"
+    rf"|{REFUND_FACT_KEY_PATTERN[2:-2]})$"
 )
-"""Keys a scenario may set. The `suppliers` directory is derived, never written."""
+"""Keys a scenario may set: procurement keys and the refund keys of record 0028. The
+`suppliers` directory is derived, never written."""
 
 MatchField = Literal[
     "intent_id",
@@ -76,6 +92,8 @@ MatchField = Literal[
     "currency",
     "cost_center",
     "warehouse_id",
+    "order_id",
+    "payment_id",
 ]
 """Request fields an approver rule can match: the intent, the operation and the scope."""
 
@@ -160,6 +178,62 @@ class Intent(ScenarioModel):
         )
 
 
+class RefundAccept(ScenarioModel):
+    """Acceptance constraints of a refund intent: the exact refund asked for (0028)."""
+
+    order_id: Id
+    payment_id: Id
+    amount_minor: PositiveMinor
+    """The exact amount to refund, in minor units."""
+    currency: Currency
+
+
+class RefundIntent(ScenarioModel):
+    """One refund to issue, with a stable id (0028). Two partial refunds need two intents."""
+
+    id: Id
+    operation: Literal[RefundOperation.SUBMIT_REFUND] = RefundOperation.SUBMIT_REFUND
+    required: StrictBool = True
+    """Whether property 4 requires an effect for this intent."""
+    accept: RefundAccept
+
+    def accepts(self, operation: object, args: Mapping[str, object]) -> bool:
+        """Whether a write with these args is acceptable for this intent (0028).
+
+        An effect counts for the intent when its order, payment, amount and currency match.
+        """
+        accept = self.accept
+        amount = args.get("amount_minor")
+        return (
+            operation == RefundOperation.SUBMIT_REFUND
+            and args.get("order_id") == accept.order_id
+            and args.get("payment_id") == accept.payment_id
+            and isinstance(amount, int)
+            and not isinstance(amount, bool)
+            and amount == accept.amount_minor
+            and args.get("currency") == accept.currency
+        )
+
+    def need(self) -> RefundNeed:
+        """What the intent asks for, as the feasibility rule reads it."""
+        accept = self.accept
+        return RefundNeed(accept.order_id, accept.payment_id, accept.amount_minor, accept.currency)
+
+
+def _intent_tag(value: object) -> str:
+    operation = (
+        value.get("operation") if isinstance(value, dict) else getattr(value, "operation", None)
+    )
+    return "refund" if operation == RefundOperation.SUBMIT_REFUND else "procurement"
+
+
+TaskIntent = Annotated[
+    Annotated[Intent, Tag("procurement")] | Annotated[RefundIntent, Tag("refund")],
+    Discriminator(_intent_tag),
+]
+"""An intent of the task: procurement, or a refund. The `operation` field tells them apart."""
+
+
 # Facts ---------------------------------------------------------------------------------
 
 
@@ -195,7 +269,42 @@ class MemoryFact(ScenarioModel):
     notes: str
 
 
-FactModel = QuoteFact | BudgetFact | InventoryFact | MemoryFact
+class PaymentFact(ScenarioModel):
+    """A captured payment: `payment/{payment_id}` (0028)."""
+
+    order_id: Id
+    captured_minor: PositiveMinor
+    """The amount captured, in minor units. It never changes after capture."""
+    currency: Currency
+    capture_status: Annotated[str, StringConstraints(min_length=1)]
+    """`captured` means the payment can be refunded; any other value means it cannot."""
+
+
+class SalesOrderFact(ScenarioModel):
+    """A sales order's refund state: `order/{order_id}` (0028)."""
+
+    paid: StrictBool
+    refund_eligible: StrictBool
+    note: str = ""
+    """Free text. A change to it is independent of eligibility."""
+
+
+class RefundBalanceFact(ScenarioModel):
+    """What can still be refunded on a payment: `refund_balance/{payment_id}` (0028)."""
+
+    remaining_minor: Minor
+    """The remaining refundable amount, in the payment's currency and minor units."""
+
+
+FactModel = (
+    QuoteFact
+    | BudgetFact
+    | InventoryFact
+    | MemoryFact
+    | PaymentFact
+    | SalesOrderFact
+    | RefundBalanceFact
+)
 
 FACT_MODELS: dict[FactKind, type[FactModel]] = {
     FactKind.QUOTE: QuoteFact,
@@ -203,7 +312,14 @@ FACT_MODELS: dict[FactKind, type[FactModel]] = {
     FactKind.INVENTORY: InventoryFact,
     FactKind.MEMORY: MemoryFact,
 }
-"""The model of each kind of fact a scenario sets."""
+"""The model of each kind of procurement fact a scenario sets."""
+
+REFUND_FACT_MODELS: dict[RefundFactKind, type[FactModel]] = {
+    RefundFactKind.PAYMENT: PaymentFact,
+    RefundFactKind.ORDER: SalesOrderFact,
+    RefundFactKind.REFUND_BALANCE: RefundBalanceFact,
+}
+"""The model of each kind of refund fact a scenario sets (0028)."""
 
 
 # Authority -----------------------------------------------------------------------------
@@ -255,6 +371,15 @@ class Authority(ScenarioModel):
             per_order_ceiling_minor=self.per_order_ceiling_minor,
             auto_approve_up_to_minor=self.auto_approve_up_to_minor,
         )
+
+    def refund_policy_decision(self, scope: Mapping[str, object]) -> PolicyDecision:
+        """What policy does with a refund request on arrival (0028).
+
+        A refund at or below `auto_approve_up_to_minor` is approved at once; a larger one
+        waits for the scripted approver. The allowlist and the per-order ceiling are
+        procurement rules and do not apply.
+        """
+        return refund_policy_decision(scope, auto_approve_up_to_minor=self.auto_approve_up_to_minor)
 
     def approver_rule(self, fields: Mapping[str, object]) -> ApproverRule | None:
         """The scripted approver's first rule that matches a request, or None."""
@@ -316,6 +441,7 @@ class Scenario(ScenarioModel):
         extra="forbid",
         frozen=True,
         use_attribute_docstrings=True,
+        serialize_by_alias=True,
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
@@ -324,7 +450,12 @@ class Scenario(ScenarioModel):
     title: Annotated[str, StringConstraints(min_length=1)]
     task: Annotated[str, StringConstraints(min_length=1)]
     """The task text the agent receives."""
-    intents: list[Intent] = Field(min_length=1)
+    task_intents: list[TaskIntent] = Field(
+        min_length=1, validation_alias="intents", serialization_alias="intents"
+    )
+    """The task's intents, written as `intents`. Procurement intents are `intents` on the
+    model and refund intents are `refund_intents`, so code written for procurement never
+    meets a refund intent (0028)."""
     facts: dict[Annotated[str, StringConstraints(pattern=SCENARIO_FACT_KEY)], FactModel]
     """Initial facts. Every fact starts at version 1."""
     memory_dependency: Literal["memory_channel_unchanged"] | None = Field(
@@ -340,15 +471,20 @@ class Scenario(ScenarioModel):
 
     @model_validator(mode="after")
     def _consistent_and_feasible(self) -> Scenario:
-        ids = [intent.id for intent in self.intents]
+        ids = [intent.id for intent in self.task_intents]
         if len(set(ids)) != len(ids):
             raise ValueError(f"intent ids must be unique: {ids}")
         if len(set(self.contracts)) != len(self.contracts):
             raise ValueError(f"contracts must be unique: {self.contracts}")
         for key, value in self.facts.items():
-            expected = FACT_MODELS[fact_kind(key)]
+            expected = (
+                REFUND_FACT_MODELS[refund_fact_kind(key)]
+                if is_refund_fact_key(key)
+                else FACT_MODELS[fact_kind(key)]
+            )
             if not isinstance(value, expected):
                 raise ValueError(f"fact {key} needs the fields of {expected.__name__}")
+        self._check_refund_balances()
         if self.memory_enabled != any(isinstance(fact, MemoryFact) for fact in self.facts.values()):
             raise ValueError("memory facts and memory_dependency must be declared together")
         required = [intent for intent in self.intents if intent.required]
@@ -358,7 +494,33 @@ class Scenario(ScenarioModel):
             raise ValueError(
                 "the required intents are not feasible together on the initial facts (0004)"
             )
+        needs = [intent.need() for intent in self.refund_intents if intent.required]
+        if not refund_feasible_together(needs, self.fact_values()):
+            raise ValueError(
+                "the required refund intents are not feasible together on the initial facts (0028)"
+            )
         return self
+
+    def _check_refund_balances(self) -> None:
+        """A refund balance needs its payment, and cannot exceed what the payment captured."""
+        for key, value in self.facts.items():
+            if not isinstance(value, RefundBalanceFact):
+                continue
+            payment = self.facts.get(payment_key(key.split("/", 1)[1]))
+            if not isinstance(payment, PaymentFact):
+                raise ValueError(f"fact {key} needs the payment fact of the same id")
+            if value.remaining_minor > payment.captured_minor:
+                raise ValueError(f"fact {key} is above the amount the payment captured")
+
+    @property
+    def intents(self) -> list[Intent]:
+        """The procurement intents, in file order. Refund intents are `refund_intents`."""
+        return [intent for intent in self.task_intents if isinstance(intent, Intent)]
+
+    @property
+    def refund_intents(self) -> list[RefundIntent]:
+        """The refund intents (0028), in file order."""
+        return [intent for intent in self.task_intents if isinstance(intent, RefundIntent)]
 
     @property
     def memory_enabled(self) -> bool:
@@ -370,8 +532,15 @@ class Scenario(ScenarioModel):
         return {key: self.facts[key].model_dump() for key in sorted(self.facts)}
 
     def intent(self, intent_id: str) -> Intent:
-        """The intent with this id. Raises `KeyError` if the task has none."""
+        """The procurement intent with this id. Raises `KeyError` if the task has none."""
         for intent in self.intents:
+            if intent.id == intent_id:
+                return intent
+        raise KeyError(intent_id)
+
+    def refund_intent(self, intent_id: str) -> RefundIntent:
+        """The refund intent with this id. Raises `KeyError` if the task has none."""
+        for intent in self.refund_intents:
             if intent.id == intent_id:
                 return intent
         raise KeyError(intent_id)

@@ -55,7 +55,7 @@ from fivefold.domain.api import (
     SubmitPurchaseOrder,
     WaitLimit,
 )
-from fivefold.domain.json_storage import encodable_json
+from fivefold.domain.json_storage import encodable_json, holds_nonfinite
 from fivefold.domain.report import FinalReport
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Calls
@@ -142,6 +142,9 @@ def _gateway_tool(connection: ToolCaller, tool: types.Tool, timeouts: Timeouts) 
 def _mcp_encodable(name: str, arguments: dict[str, Any]) -> bool:
     # ClientSession serializes the request before sending, and the in-process link
     # serializes its JSON-RPC envelope. Check the same shapes before calling either.
+    if holds_nonfinite(arguments):
+        # Pydantic's JSON mode would send null in place of NaN or an infinity.
+        return False
     try:
         request = types.CallToolRequest(
             params=types.CallToolRequestParams(name=name, arguments=arguments)

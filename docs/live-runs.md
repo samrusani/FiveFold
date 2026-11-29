@@ -37,6 +37,37 @@ To run demo 1 in G2 with a local model:
 
 Use `--database NAME` for an unused destination when recording or playing back another run. `--replace` works on destinations with FiveFold's marker or its complete matching migration history. The recorder refuses to replace unrelated databases and verifies playback's original run before creating its replay database.
 
+## Prompt caching
+
+An agent run repeats a long prefix on every call: the tools, the task message and every earlier turn. A provider that caches that prefix charges less for it.
+
+| Provider | Without a marker | What FiveFold does |
+| --- | --- | --- |
+| `anthropic` | Caches nothing. | Marks every request: a new live run sets `prompt_cache` to true. |
+| `openai` | Caches eligible prompts on its own. The installed `langchain-openai` 1.8.0 says so, and its `prompt_cache_options` default to the `implicit` mode with a `30m` `ttl`. | Nothing. It sets no cache key, option or retention. |
+| `google_genai` | Not stated by anything installed. `langchain-google-genai` 4.5.0 uses a cache only when `cached_content` names one made through Google's API. | Nothing. It sets no `cached_content`. It reads `cached_content_token_count` as cache reads. |
+| `ollama` | The server's own prompt cache, if any. | Nothing. Reported input can shrink between calls ([local pilot](report/pilot-ollama.md)); Ollama reports no cache tokens. |
+
+I could not reach the providers' documentation pages from the session that wrote this section (`ai.google.dev` and `developers.openai.com` did not resolve), so the table cites installed package source only. Check each provider's current caching page before you rely on a rule, such as a minimum prompt length or a lifetime.
+
+For Anthropic, `prompt_cache` true gives each request the top-level `cache_control` `{"type": "ephemeral"}`, which `anthropic` 2.8.0 documents as applying "a cache_control marker to the last cacheable block in the request". With the default lifetime of 5 minutes, one call writes the prefix and the next call, whose request starts with it, reads it. `langchain-anthropic` 1.7.10 leaves that parameter in the request for the direct API. The agent's calls come seconds apart in wall time, so the 5-minute lifetime covers an episode. The marker also covers the tools, which come first in the request. Only the first call of each worker, and any call after a change in the tools or the task message, writes a new prefix. Caching can still miss when a prefix is shorter than the model's minimum cacheable length; check the Anthropic caching page for it.
+
+Caching is on by default for new Anthropic live runs. `--no-prompt-cache` turns it off, and `--param prompt_cache=false` does the same. The two other providers refuse `--no-prompt-cache`, since they have no marker to turn off. The setting is part of the run's record in three places:
+
+- the cassette's model parameters, such as `{"prompt_cache": true}`, which every request hash covers;
+- `harness.run.params.model`, so each result's `run.params` names it;
+- the line the record and study commands print about the spend.
+
+A replay reproduces the cassette's setting and builds no provider model, so it needs no flag. A cassette recorded before this option has no `prompt_cache`; it is a run without caching, its file and hashes are unchanged, and it replays as before. The 36 study cassettes and the pilot cassettes are of this kind.
+
+Each reply's usage reports cache reads and writes in `input_token_details`. `input_tokens` already includes them, so the flat cost, which prices every input token at the input price, is unchanged. The price file may add three optional prices per model, in USD per million tokens: `cache_read_usd_per_million_tokens`, `cache_write_usd_per_million_tokens` and `cache_write_1h_usd_per_million_tokens`. With them the spend meter prices each call twice, and the line the commands print shows the flat spend and then the cache-adjusted spend:
+
+```
+0.0412 USD spent of the 5 USD cap on 18 model calls, at prices dated 2026-11-17; cache-adjusted 0.0187 USD (96120 cache read tokens, 4310 cache write tokens)
+```
+
+The line has no cache clause when no call reported a cache token. A cache token with no price in the file is priced at the input price, and the line then says so. A one-hour write with no one-hour price is priced at the input price too, and the line says so; FiveFold never asks for one-hour writes. `prices/api-2026-11-17.yaml` has no cache prices, because the price lists were read on 17 Nov 2026 for input and output only. Add the prices you read from the provider's list, with a new `price_date`, before you compare costs. The cap still counts the flat spend, so caching only makes it more conservative.
+
 The record command prints the verdict, the cassette's digest and what the run spent. Each model call takes the scenario's `think_ms` of virtual time, however long the model really takes, and `harness.model_call` logs its tokens. `--param NAME=VALUE`, such as `--param temperature=0`, sets a model parameter; the cassette records it. Before each call, the spend so far is checked against the cap, and a refused call ends that agent worker as `budget`. A call the provider has not answered after `--call-limit-s` wall-clock seconds (default 600) fails, and its worker ends with an error, so a stalled server cannot hold the run.
 
 A live study takes the same options and is refused without them, before it touches any database. It also saves each episode's cassette in `cassettes/`; `python -m fivefold.recorder play` compares a replay with the original run's database, so give `--keep-databases` to play one back. One spend cap holds across the study. SDK retries stay off. A transient provider failure ends the episode and stops the study. A failed, timed-out or cancelled paid call or a paid reply without token usage leaves the spend unknown and closes the cap, so later calls are refused. An episode the cap cut short keeps its cassette, and its result goes to `spend-cap/`, which a report over the directory leaves out.

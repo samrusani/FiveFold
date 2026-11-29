@@ -155,7 +155,7 @@ def test_cli_requires_ownership_and_accepts_an_old_development_prefix(
     assert "Use another database name" in capsys.readouterr().err
     assert catalog(admin_dsn, name) is not None
     with psycopg.connect(database.dsn, autocommit=True) as conn:
-        migrate(conn, prefix(DB_DIR / "migrations", tmp_path / "old", 17))
+        migrate(conn, prefix(DB_DIR / "migrations", tmp_path / "old", 18))
     assert main(argv) == 0
     applied = discover(DB_DIR / "migrations")
     stdout = capsys.readouterr().out.splitlines()
