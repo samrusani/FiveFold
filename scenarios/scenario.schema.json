@@ -26,7 +26,9 @@
               "max_amount_minor",
               "currency",
               "cost_center",
-              "warehouse_id"
+              "warehouse_id",
+              "order_id",
+              "payment_id"
             ]
           },
           "title": "Match",
@@ -345,6 +347,42 @@
       "title": "Params",
       "type": "object"
     },
+    "PaymentFact": {
+      "additionalProperties": false,
+      "description": "A captured payment: `payment/{payment_id}` (0028).",
+      "properties": {
+        "order_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "title": "Order Id",
+          "type": "string"
+        },
+        "captured_minor": {
+          "description": "The amount captured, in minor units. It never changes after capture.",
+          "minimum": 1,
+          "title": "Captured Minor",
+          "type": "integer"
+        },
+        "currency": {
+          "pattern": "^[A-Z]{3}$",
+          "title": "Currency",
+          "type": "string"
+        },
+        "capture_status": {
+          "description": "`captured` means the payment can be refunded; any other value means it cannot.",
+          "minLength": 1,
+          "title": "Capture Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id",
+        "captured_minor",
+        "currency",
+        "capture_status"
+      ],
+      "title": "PaymentFact",
+      "type": "object"
+    },
     "PurchaseOrderAccept": {
       "additionalProperties": false,
       "description": "Acceptance constraints of a purchase-order intent (0004, property 4).",
@@ -437,6 +475,90 @@
       "title": "QuoteFact",
       "type": "object"
     },
+    "RefundAccept": {
+      "additionalProperties": false,
+      "description": "Acceptance constraints of a refund intent: the exact refund asked for (0028).",
+      "properties": {
+        "order_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "title": "Order Id",
+          "type": "string"
+        },
+        "payment_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "title": "Payment Id",
+          "type": "string"
+        },
+        "amount_minor": {
+          "description": "The exact amount to refund, in minor units.",
+          "minimum": 1,
+          "title": "Amount Minor",
+          "type": "integer"
+        },
+        "currency": {
+          "pattern": "^[A-Z]{3}$",
+          "title": "Currency",
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id",
+        "payment_id",
+        "amount_minor",
+        "currency"
+      ],
+      "title": "RefundAccept",
+      "type": "object"
+    },
+    "RefundBalanceFact": {
+      "additionalProperties": false,
+      "description": "What can still be refunded on a payment: `refund_balance/{payment_id}` (0028).",
+      "properties": {
+        "remaining_minor": {
+          "description": "The remaining refundable amount, in the payment's currency and minor units.",
+          "minimum": 0,
+          "title": "Remaining Minor",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "remaining_minor"
+      ],
+      "title": "RefundBalanceFact",
+      "type": "object"
+    },
+    "RefundIntent": {
+      "additionalProperties": false,
+      "description": "One refund to issue, with a stable id (0028). Two partial refunds need two intents.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "operation": {
+          "const": "submit_refund",
+          "default": "submit_refund",
+          "title": "Operation",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "description": "Whether property 4 requires an effect for this intent.",
+          "title": "Required",
+          "type": "boolean"
+        },
+        "accept": {
+          "$ref": "#/$defs/RefundAccept"
+        }
+      },
+      "required": [
+        "id",
+        "accept"
+      ],
+      "title": "RefundIntent",
+      "type": "object"
+    },
     "ReservationAccept": {
       "additionalProperties": false,
       "description": "Acceptance constraints of a reservation intent (0004, property 4).",
@@ -486,6 +608,32 @@
       ],
       "title": "Resolver",
       "type": "object"
+    },
+    "SalesOrderFact": {
+      "additionalProperties": false,
+      "description": "A sales order's refund state: `order/{order_id}` (0028).",
+      "properties": {
+        "paid": {
+          "title": "Paid",
+          "type": "boolean"
+        },
+        "refund_eligible": {
+          "title": "Refund Eligible",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "description": "Free text. A change to it is independent of eligibility.",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "paid",
+        "refund_eligible"
+      ],
+      "title": "SalesOrderFact",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -514,8 +662,16 @@
       "type": "string"
     },
     "intents": {
+      "description": "The task's intents, written as `intents`. Procurement intents are `intents` on the\nmodel and refund intents are `refund_intents`, so code written for procurement never\nmeets a refund intent (0028).",
       "items": {
-        "$ref": "#/$defs/Intent"
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Intent"
+          },
+          {
+            "$ref": "#/$defs/RefundIntent"
+          }
+        ]
       },
       "minItems": 1,
       "title": "Intents",
@@ -524,7 +680,7 @@
     "facts": {
       "description": "Initial facts. Every fact starts at version 1.",
       "patternProperties": {
-        "^(quote/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|memory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|budget/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|inventory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63})$": {
+        "^(quote/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|memory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|budget/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|inventory/[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|payment/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|order/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|refund_balance/[A-Za-z0-9][A-Za-z0-9._-]{0,63})$": {
           "anyOf": [
             {
               "$ref": "#/$defs/QuoteFact"
@@ -537,6 +693,15 @@
             },
             {
               "$ref": "#/$defs/MemoryFact"
+            },
+            {
+              "$ref": "#/$defs/PaymentFact"
+            },
+            {
+              "$ref": "#/$defs/SalesOrderFact"
+            },
+            {
+              "$ref": "#/$defs/RefundBalanceFact"
             }
           ]
         }

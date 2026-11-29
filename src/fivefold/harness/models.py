@@ -55,6 +55,7 @@ from pydantic import JsonValue
 from fivefold.agents.branch import BranchModel, BranchPlayer, check_branch_point
 from fivefold.agents.live import (
     CALL_LIMIT_S,
+    PROMPT_CACHE,
     PROVIDERS,
     Hold,
     LiveModel,
@@ -308,6 +309,22 @@ class RunModels:
         if self._live is not None:
             return self._live.spec.name
         return SCRIPTED_MODEL.name
+
+    @property
+    def prompt_cache(self) -> bool | None:
+        """Whether the run's requests were marked for the provider's prompt cache, as the
+        cassette's model parameters say (0009): a live run's setting, or the one a replay's
+        cassette recorded. None for a model with no such setting, such as the scripted one
+        or a cassette recorded before the setting existed, which `harness.run.params` then
+        leaves out."""
+        if self._player is not None:
+            params = self._player.cassette.model.params
+        elif self._recorder is not None:
+            params = self._recorder.model.params
+        else:
+            return None
+        value = params.get(PROMPT_CACHE)
+        return value if isinstance(value, bool) else None
 
     @property
     def cassette_digest(self) -> str | None:

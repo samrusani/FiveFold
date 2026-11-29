@@ -138,6 +138,44 @@ only when asked to, or when a streaming callback is attached (`_should_stream`,
 attaches its message streaming callback only for the stream mode `messages`, and the
 agent's graph runs with `ainvoke`, whose mode is `values`. So each live call is one
 request and one reply.
+
+Prompt caching. Anthropic caches nothing unless a request marks it. With the parameter
+`prompt_cache` true, which a new Anthropic live run sets by default (`--no-prompt-cache`
+turns it off), the model is built with `model_kwargs={"cache_control": {"type":
+"ephemeral"}}`, and so every request carries that top-level `cache_control`. Checked in
+anthropic 2.8.0 (`types/message_create_params.py`, `types/cache_control_ephemeral_param.py`):
+`cache_control` is a top-level `messages.create` parameter, whose docstring says it
+"automatically applies a cache_control marker to the last cacheable block in the request";
+`ttl` is `5m` or `1h` and defaults to `5m`. Checked in langchain-anthropic 1.7.10
+(`chat_models.py`, `_get_request_payload`): `_llm_type` is `anthropic-chat`, so the direct
+API's top-level `cache_control` is left in the payload with the keys of `model_kwargs`. The
+breakpoint is thus on the last block of each request, and the prefix before it, the tools,
+the task message and every earlier turn, is written to the cache by one call and read by
+the next, whose request starts with the same prefix. A reply's `usage_metadata` holds
+`input_tokens` with cache reads and writes included, and `input_token_details` with
+`cache_read`, `cache_creation` and, for a write with a stated lifetime,
+`ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` (`_create_usage_metadata`).
+`cache_usage` reads these from any provider's usage, and `SpendMeter` prices them.
+
+The setting goes into the cassette's model parameters as `prompt_cache`, which every
+request hash covers, and into `harness.run.params` (`RunModels.prompt_cache`). A cassette
+recorded before the setting existed has no `prompt_cache`, so it is a run without caching
+and replays as before. A replay uses the cassette's own parameters, so it never builds a
+provider model.
+
+OpenAI and Google need no marker, and these adapters set no cache option for them
+(`PROVIDERS`). Checked in langchain-openai 1.8.0 (`chat_models/base.py`, docstring "Prompt
+caching optimization") and openai 3.51.0 (`types/chat/completion_create_params.py`):
+caching is automatic for eligible prompts; `prompt_cache_key`, `prompt_cache_options` and
+`prompt_cache_retention` are options, not requirements; `prompt_cache_options` defaults to
+the `implicit` mode, whose breakpoint OpenAI chooses, with a `30m` `ttl`; the usage's
+`input_token_details` holds `cache_read` and, when the response reports cache write
+tokens, `cache_creation`, with a `priority_` or `flex_` prefix on those service tiers.
+Checked in langchain-google-genai 4.5.0 (`chat_models.py`): `cached_content` names a cache
+made with Google's API, and this adapter sets none; the usage's `input_token_details`
+holds `cache_read` from `cached_content_token_count`, and no cache write. Whether Gemini
+caches a prompt without it is Google's behaviour, and nothing installed states it. Ollama
+reports no cache tokens (`docs/live-runs.md`).
 """
 
 from __future__ import annotations
@@ -200,6 +238,9 @@ class Provider:
     which is enough; none for a provider that needs no key."""
     forbidden: tuple[str, ...] = ()
     """Environment flags that switch the provider's backend or record or replay requests."""
+    marks_cache: bool = False
+    """Whether the provider caches only what a request marks, so a live run chooses
+    whether to mark it (the `prompt_cache` parameter)."""
 
 
 def _ollama(model: str, params: Mapping[str, JsonValue]) -> BaseChatModel:
@@ -218,6 +259,11 @@ def _anthropic(model: str, params: Mapping[str, JsonValue]) -> BaseChatModel:
     from langchain_anthropic import ChatAnthropic
 
     arguments: dict[str, Any] = dict(params)
+    cache = arguments.pop(PROMPT_CACHE, False)
+    if not isinstance(cache, bool):
+        raise LiveError(f"anthropic refuses {PROMPT_CACHE}: it is true or false, not {cache!r}")
+    if cache:
+        arguments["model_kwargs"] = {"cache_control": dict(CACHE_CONTROL)}
     return ChatAnthropic(
         model=model, max_retries=0, default_headers=dict(CLOSE_AFTER_REPLY), **arguments
     )
@@ -255,11 +301,18 @@ OLLAMA_PARAMS: Final = frozenset(
 )
 """The `ChatOllama` parameters a live run may set; each changes what the model generates."""
 
+PROMPT_CACHE: Final = "prompt_cache"
+"""The parameter that marks requests for the provider's prompt cache. A cassette records it
+with the model's other parameters; one without it was recorded without caching."""
+
+CACHE_CONTROL: Final = {"type": "ephemeral"}
+"""The top-level `cache_control` of an Anthropic request: the default 5-minute lifetime."""
+
 ANTHROPIC_PARAMS: Final = frozenset(
-    {"max_tokens", "temperature", "top_k", "top_p", "thinking", "reasoning_effort"}
+    {"max_tokens", "temperature", "top_k", "top_p", "thinking", "reasoning_effort", PROMPT_CACHE}
 )
-"""The `ChatAnthropic` parameters a live run may set; each changes what the model
-generates."""
+"""The `ChatAnthropic` parameters a live run may set: each changes what the model
+generates, except `prompt_cache`, which changes what the provider caches and costs."""
 
 OPENAI_PARAMS: Final = frozenset(
     {
@@ -292,7 +345,7 @@ generates."""
 
 PROVIDERS: dict[str, Provider] = {
     "ollama": Provider(_ollama, OLLAMA_PARAMS),
-    "anthropic": Provider(_anthropic, ANTHROPIC_PARAMS, ("ANTHROPIC_API_KEY",)),
+    "anthropic": Provider(_anthropic, ANTHROPIC_PARAMS, ("ANTHROPIC_API_KEY",), marks_cache=True),
     "openai": Provider(_openai, OPENAI_PARAMS, ("OPENAI_API_KEY",)),
     "google_genai": Provider(
         _google_genai,
@@ -350,6 +403,48 @@ def provider_model(provider: str, model: str, params: Mapping[str, JsonValue]) -
         raise LiveError(f"{provider} refuses {where}: {first['msg']}") from None
 
 
+# Cache usage ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CacheUsage:
+    """The input tokens of a call that the provider read from or wrote to its prompt cache."""
+
+    read: int = 0
+    write: int = 0
+    """All cache writes, whatever their lifetime."""
+    write_1h: int = 0
+    """The part of `write` with a one-hour lifetime."""
+
+
+def cache_usage(usage: UsageMetadata | None) -> CacheUsage:
+    """The cache reads and writes a reply's usage reports; none when it reports none.
+
+    Reads `input_token_details` as langchain-anthropic 1.7.10, langchain-openai 1.8.0 and
+    langchain-google-genai 4.5.0 write it: `cache_read`, `cache_creation`, the stated
+    lifetimes `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`, and the same
+    keys with a service tier's prefix, such as `priority_cache_read`. Anthropic sets
+    `cache_creation` to 0 when it reports the lifetimes, so the sum counts no write twice.
+    """
+    details = None if usage is None else usage.get("input_token_details")
+    if not details:
+        return CacheUsage()
+    read = write = 0
+    for key, value in details.items():
+        if not isinstance(value, int) or isinstance(value, bool):
+            continue
+        if key == "cache_read" or key.endswith("_cache_read"):
+            read += value
+        elif (
+            key == "cache_creation"
+            or key.endswith("_cache_creation")
+            or key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+        ):
+            write += value
+    one_hour = details.get("ephemeral_1h_input_tokens")
+    return CacheUsage(read, write, one_hour if isinstance(one_hour, int) else 0)
+
+
 # The spend cap -----------------------------------------------------------------------------
 
 
@@ -370,6 +465,17 @@ class SpendMeter:
         self.prices = prices
         self.spent_usd = Decimal(0)
         """What the calls charged so far cost, in USD, exactly."""
+        self.cache_adjusted_usd = Decimal(0)
+        """What the same calls cost with cache reads and writes at the price file's cache
+        prices, in USD, exactly. It equals `spent_usd` when no call used the cache. The cap
+        counts `spent_usd`, which can only overstate a read and understate a write."""
+        self.cache_read_tokens = 0
+        """The input tokens the calls read from the provider's cache."""
+        self.cache_write_tokens = 0
+        """The input tokens the calls wrote to it."""
+        self.cache_unpriced = False
+        """Whether some cache tokens were priced at the input price, since the price file
+        has no cache price for them."""
         self.calls = 0
         """The calls charged so far."""
         self.unknown: str | None = None
@@ -383,7 +489,26 @@ class SpendMeter:
         """Charge one call of `model` at `price`, from its reply's usage."""
         self.calls += 1
         if usage is not None:
-            self.spent_usd += price.cost_usd(usage["input_tokens"], usage["output_tokens"])
+            flat = price.cost_usd(usage["input_tokens"], usage["output_tokens"])
+            self.spent_usd += flat
+            cache = cache_usage(usage)
+            self.cache_read_tokens += cache.read
+            self.cache_write_tokens += cache.write
+            try:
+                self.cache_adjusted_usd += price.cache_adjusted_cost_usd(
+                    usage["input_tokens"],
+                    usage["output_tokens"],
+                    cache.read,
+                    cache.write,
+                    cache.write_1h,
+                )
+            except ValueError:
+                # Cache tokens that no price fits (a one-hour write with no price, or more
+                # cache tokens than input tokens) are priced flat, and the summary says so.
+                self.cache_adjusted_usd += flat
+                self.cache_unpriced = True
+            if price.cache_rates_missing(cache.read, cache.write):
+                self.cache_unpriced = True
         elif not price.free:
             self.unknown = f"a reply of {model} reported no token usage, so its cost is unknown"
 
@@ -398,6 +523,13 @@ class SpendMeter:
             f"{self.spent_usd} USD spent of the {self.cap_usd} USD cap on {self.calls} model"
             f" calls, at prices dated {self.prices.price_date}"
         )
+        if self.cache_read_tokens or self.cache_write_tokens:
+            line += (
+                f"; cache-adjusted {self.cache_adjusted_usd} USD ({self.cache_read_tokens} cache"
+                f" read tokens, {self.cache_write_tokens} cache write tokens)"
+            )
+            if self.cache_unpriced:
+                line += ", some priced at the input price for lack of a cache price"
         return line if self.unknown is None else f"{line}; {self.unknown}"
 
 

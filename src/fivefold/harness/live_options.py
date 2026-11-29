@@ -8,6 +8,9 @@ options:
   0 USD, and the price file that prices the model;
 - `--param NAME=VALUE`, repeated, sets one of the model's parameters, VALUE read as JSON,
   or as text when it is not JSON;
+- `--no-prompt-cache` turns off the prompt cache markers that a new Anthropic live run
+  sets by default. The parameter `prompt_cache`, true or false, records the setting in the
+  cassette; OpenAI, Google and Ollama have no markers to set, so they refuse the option;
 - `--call-limit-s SECONDS` fails a model call that has waited that long for the provider
   (default 600), so a stalled server cannot hold a run.
 
@@ -33,6 +36,9 @@ from pydantic import JsonValue
 
 from fivefold.agents.live import (
     CALL_LIMIT_S,
+    PROMPT_CACHE,
+    PROVIDERS,
+    LiveError,
     SpendMeter,
     check_provider,
     parse_live_name,
@@ -87,6 +93,11 @@ def add_live_options(parser: argparse.ArgumentParser) -> None:
         help="with --live: a model parameter, VALUE as JSON; repeat for more",
     )
     parser.add_argument(
+        "--no-prompt-cache",
+        action="store_true",
+        help="with --live anthropic:...: do not mark requests for Anthropic's prompt cache",
+    )
+    parser.add_argument(
         "--call-limit-s",
         type=float,
         metavar="SECONDS",
@@ -103,9 +114,13 @@ def check_live_options(parser: argparse.ArgumentParser, args: argparse.Namespace
         or args.prices is not None
         or args.param
         or args.call_limit_s is not None
+        or args.no_prompt_cache
     )
     if args.live is None and given:
-        parser.error("--spend-cap-usd, --prices, --param and --call-limit-s go with --live")
+        parser.error(
+            "--spend-cap-usd, --prices, --param, --no-prompt-cache and --call-limit-s go with"
+            " --live"
+        )
     if args.live is not None and (args.spend_cap_usd is None or args.prices is None):
         parser.error("--live needs --spend-cap-usd and --prices")
 
@@ -118,6 +133,7 @@ def live_model(
     prices: Path,
     environ: Mapping[str, str],
     limit_s: float = CALL_LIMIT_S,
+    prompt_cache: bool = True,
 ) -> Live:
     """The live model `name`, `PROVIDER:MODEL`, with the parameters `params` and one spend
     meter and a call limit of `limit_s` seconds, checked in this order before anything
@@ -126,12 +142,24 @@ def live_model(
     provider's API key and the variables it refuses in `environ`, and last the
     parameters' values, by building the model, which sends nothing.
 
+    A provider that caches only what a request marks (Anthropic) gets `prompt_cache` true
+    unless `--param prompt_cache=...` or `prompt_cache=False` says otherwise; the cassette
+    records it. `prompt_cache=False` is refused for a provider with no markers.
+
     Raises `ValueError` (`LiveRefused`, `LiveError` or `PriceFileError`) for a refusal,
     and `OSError` when the price file cannot be read.
     """
     check_live_flag(environ)
     provider, model = parse_live_name(name)
     parsed = model_params(params)
+    entry = PROVIDERS.get(provider)
+    if entry is not None and entry.marks_cache:
+        parsed.setdefault(PROMPT_CACHE, prompt_cache)
+    elif not prompt_cache:
+        raise LiveError(
+            f"{provider} needs no cache markers, so there is nothing for --no-prompt-cache to"
+            " turn off"
+        )
     check_provider(provider, parsed)
     plain_object(parsed, "the model's parameters")  # the cassette's form of them
     meter = SpendMeter(spend_cap_usd, load_price_file(prices))
@@ -156,4 +184,5 @@ def live_from_args(args: argparse.Namespace, environ: Mapping[str, str]) -> Live
         prices=args.prices,
         environ=environ,
         limit_s=limit_s,
+        prompt_cache=not args.no_prompt_cache,
     )
