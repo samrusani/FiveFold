@@ -38,9 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--token-file", type=Path, help="the agent's token (B0)")
     parser.add_argument("--reasoning-effort", help="passed to the model as reasoning_effort")
     parser.add_argument(
-        "--b0-attempts", type=int, default=3, help="attempts per B0 call on a transport failure"
-    )
-    parser.add_argument(
         "--native-mcp", action="store_true",
         help="keep ADK's fencing of MCP tool descriptions and its MCP result envelope",
     )  # fmt: skip
@@ -63,7 +60,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         simulator_url=args.simulator_url,
         token=token,
         reasoning_effort=args.reasoning_effort,
-        b0_attempts=args.b0_attempts,
         native_mcp=args.native_mcp,
     )
     try:

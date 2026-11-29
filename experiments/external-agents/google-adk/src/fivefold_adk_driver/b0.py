@@ -11,15 +11,8 @@ description, ...)`, `_get_declaration() -> FunctionDeclaration | None` and
 `FunctionDeclaration(name=, description=, parameters_json_schema=)`. Checked in httpx 0.28.1:
 `AsyncClient.post(url, json=, headers=)`, `Response.json()`, `HTTPError`.
 
-Transport failures. FiveFold's agent runs its tools in a LangGraph tool node whose default
-retry policy sends the same request again, up to 3 attempts in all, when a call times out,
-the connection fails or the simulator answers 5xx (`fivefold.agents.tools`, 0008). ADK has
-no such retry. Without one, a call whose answer is lost (F2 in B0) ends the run or is left to
-the model, and no scripted replay can match B0's expected cells. So the tool repeats the
-same request up to `attempts` times, with no pause between them (a pause needs a wall-clock
-wait, which lint bans here; LangGraph waits 0.5 s, then 1 s, with jitter). That retry is the
-driver's, not ADK's. After the last attempt the tool returns an error object to the model, as
-ADK does for any tool that raises nothing.
+A B0 call sends one request. On timeout, connection failure or a 5xx answer, the tool
+returns a transport error to ADK without resending the request.
 """
 
 from __future__ import annotations
@@ -45,14 +38,12 @@ class SimulatorTool(BaseTool):
         *,
         token: str,
         timeouts: Timeouts,
-        attempts: int,
     ) -> None:
         super().__init__(name=spec.name, description=spec.description)
         self._spec = spec
         self._client = client
         self._token = token
         self._timeouts = timeouts
-        self._attempts = attempts
 
     @override
     def _get_declaration(self) -> types.FunctionDeclaration:
@@ -67,28 +58,24 @@ class SimulatorTool(BaseTool):
         wait_ms = args.get("wait_ms", 0)
         wait = max(0, min(wait_ms, self._timeouts.max_wait_ms)) if type(wait_ms) is int else 0
         timeout_s = (wait + self._timeouts.t_ms) / 1000
-        failure = "no attempt was made"
-        for _ in range(self._attempts):
-            try:
-                response = await asyncio.wait_for(
-                    self._client.post(
-                        f"/api/{self.name}",
-                        json=args,
-                        headers={"authorization": f"Bearer {self._token}"},
-                    ),
-                    timeout_s,
-                )
-            except TimeoutError:
-                failure = f"no answer within {round(timeout_s * 1000)} ms"
-                continue
-            except httpx.HTTPError as error:
-                failure = f"the connection to the simulator failed: {error}"
-                continue
-            if response.status_code >= 500:
-                failure = f"the simulator answered {response.status_code}"
-                continue
-            try:
-                return response.json()
-            except ValueError:
-                return {"error": "bad_answer", "message": response.text}
+        try:
+            response = await asyncio.wait_for(
+                self._client.post(
+                    f"/api/{self.name}",
+                    json=args,
+                    headers={"authorization": f"Bearer {self._token}"},
+                ),
+                timeout_s,
+            )
+        except TimeoutError:
+            failure = f"no answer within {round(timeout_s * 1000)} ms"
+        except httpx.HTTPError as error:
+            failure = f"the connection to the simulator failed: {error}"
+        else:
+            if response.status_code < 500:
+                try:
+                    return response.json()
+                except ValueError:
+                    return {"error": "bad_answer", "message": response.text}
+            failure = f"the simulator answered {response.status_code}"
         return {"error": "transport_failure", "message": f"{self.name}: {failure}"}

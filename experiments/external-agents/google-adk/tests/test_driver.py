@@ -203,7 +203,7 @@ def test_b0_sends_the_specs_schema_and_posts_the_arguments_with_the_token(
     assert json.loads(reply["content"]) == QUOTE
 
 
-def test_b0_repeats_a_call_whose_answer_is_lost_and_reports_it_when_it_keeps_failing(
+def test_b0_sends_a_failed_call_once_and_gives_the_model_the_error(
     model_server: tuple[Running, FakeModel],
 ) -> None:
     model, fake = model_server
@@ -211,27 +211,9 @@ def test_b0_repeats_a_call_whose_answer_is_lost_and_reports_it_when_it_keeps_fai
         tool_call_reply("call-0001", "get_quote", {"supplier_id": "S-1", "sku": "W-100"}),
         text_reply("Done."),
     ]
-    # T is 300 ms: the first answer never comes, the second does.
     simulator, seen = served_simulator([TimeoutError(), QUOTE])
     try:
         episode("B0", model, simulator_url=simulator.url, token="t")
-    finally:
-        simulator.stop()
-    assert len(seen) == 2
-    assert json.loads(tool_messages(fake.requests[1])[0]["content"]) == QUOTE
-
-
-def test_b0_with_one_attempt_gives_the_model_an_error_instead_of_repeating(
-    model_server: tuple[Running, FakeModel],
-) -> None:
-    model, fake = model_server
-    fake.replies += [
-        tool_call_reply("call-0001", "get_quote", {"supplier_id": "S-1", "sku": "W-100"}),
-        text_reply("Done."),
-    ]
-    simulator, seen = served_simulator([TimeoutError(), QUOTE])
-    try:
-        episode("B0", model, simulator_url=simulator.url, token="t", b0_attempts=1)
     finally:
         simulator.stop()
     assert len(seen) == 1

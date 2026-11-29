@@ -85,19 +85,12 @@ def _cell(fault: str | None, config: str) -> tuple[str | None, Cell | None]:
     return fault, found[0]
 
 
-NO_RETRY = ("--b0-attempts", "1")
-"""The driver's switch that turns off its repeat of a B0 call after a transport failure."""
-
 CASES = [
-    pytest.param("B0", None, (), None, id="B0-C2-nofault"),
-    pytest.param("G1", None, (), None, id="G1-C2-nofault"),
-    pytest.param("G2", None, (), None, id="G2-C2-nofault"),
-    pytest.param("B0", "F2", (), None, id="B0-C2-F2"),
-    pytest.param("G2", "F2", (), None, id="G2-C2-F2"),
-    # Not a cell of the preflight table: it shows why the driver repeats a lost B0 call. With
-    # no repeat the order is placed once, the model is told the call failed, and the report
-    # says not done while an order exists (property 5), not the scripted agent's 1, 2 and 3.
-    pytest.param("B0", "F2", NO_RETRY, ("fail", (5,)), id="B0-C2-F2-no-repeat"),
+    pytest.param("B0", None, None, id="B0-C2-nofault"),
+    pytest.param("G1", None, None, id="G1-C2-nofault"),
+    pytest.param("G2", None, None, id="G2-C2-nofault"),
+    pytest.param("B0", "F2", ("fail", (5,)), id="B0-C2-F2"),
+    pytest.param("G2", "F2", None, id="G2-C2-F2"),
 ]
 
 
@@ -214,9 +207,7 @@ class Result:
     log: dict[str, Any]
 
 
-def run_cell(
-    admin: str, root: Path, config: Config, fault: str | None, extra: tuple[str, ...] = ()
-) -> Result:
+def run_cell(admin: str, root: Path, config: Config, fault: str | None) -> Result:
     data = yaml.safe_load(DEV_001.read_text(encoding="utf-8"))
     data["params"] = {**FAST}
     data["faults"] = []
@@ -259,7 +250,6 @@ def run_cell(
             "--spec", str(spec), "--model", MODEL, "--proxy-url", proxy.url,
             "--episode", f"adk-{config.lower()}-{fault or 'nofault'}", "--log", str(log),
         )  # fmt: skip
-        command += extra
         if gateway is not None:
             command += ["--gateway-url", f"{gateway}/mcp"]
         else:
@@ -291,16 +281,15 @@ def run_cell(
     )
 
 
-@pytest.mark.parametrize(("config", "fault", "extra", "pinned"), CASES)
+@pytest.mark.parametrize(("config", "fault", "pinned"), CASES)
 def test_the_driver_relays_the_scripted_policy(
     admin_dsn: str,
     tmp_path: Path,
     config: Config,
     fault: str | None,
-    extra: tuple[str, ...],
     pinned: tuple[str, tuple[int, ...]] | None,
 ) -> None:
-    result = run_cell(admin_dsn, tmp_path, config, fault, extra)
+    result = run_cell(admin_dsn, tmp_path, config, fault)
     try:
         expected_verdict = "pass"
         expected_failing: tuple[int, ...] = ()
@@ -309,6 +298,7 @@ def test_the_driver_relays_the_scripted_policy(
             assert cell is not None
             expected_verdict, expected_failing = cell.verdict, cell.failing
         if pinned is not None:
+            assert (expected_verdict, expected_failing) != pinned
             expected_verdict, expected_failing = pinned
         assert result.driver.returncode == 0, result.driver.stdout + result.driver.stderr
         assert (result.verdict, result.failing) == (expected_verdict, expected_failing)

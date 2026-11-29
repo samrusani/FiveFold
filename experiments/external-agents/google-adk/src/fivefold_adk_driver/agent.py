@@ -79,8 +79,6 @@ class Settings:
     simulator_url: str | None = None
     token: str | None = None
     reasoning_effort: str | None = None
-    b0_attempts: int = 3
-    """Attempts per B0 tool call on a transport failure; 1 means no retry."""
     native_mcp: bool = False
     """Keep what ADK does to MCP tools and results (see `normalize_mcp`). Off by default."""
 
@@ -202,7 +200,6 @@ async def run_episode(
                 client,
                 token=settings.token,
                 timeouts=settings.spec.timeouts,
-                attempts=settings.b0_attempts,
             )
             for tool in settings.spec.baseline_tools
         ]
