@@ -244,13 +244,22 @@ def start_proxy(
 
 
 def run_driver(
-    run: SplitRun, scenario: Path, proxy_url: str, *, gateway: str | None, simulator: str
+    run: SplitRun,
+    scenario: Path,
+    proxy_url: str,
+    *,
+    gateway: str | None,
+    simulator: str,
+    model: str,
+    effort: str | None,
 ) -> subprocess.CompletedProcess[str]:
     command = [
         sys.executable, "-m", "openai_agents_driver", "--scenario", str(scenario),
-        "--config", run.config, "--contract", "C2", "--model", "gpt-test",
+        "--config", run.config, "--contract", "C2", "--model", model,
         "--model-base-url", f"{proxy_url}/episodes/ep-1/v1",
     ]  # fmt: skip
+    if effort is not None:
+        command += ["--reasoning-effort", effort]
     if gateway is not None:
         command += ["--gateway-url", f"{gateway}/mcp"]
     else:
@@ -273,9 +282,18 @@ def run_database(admin_dsn: str, db_prefix: str) -> Iterator[str]:
     forget(admin_dsn, name)
 
 
-@pytest.mark.parametrize("cell", CELLS, ids=[cell.id for cell in CELLS])
+@pytest.mark.parametrize(
+    ("cell", "model", "effort"),
+    [
+        *(pytest.param(cell, "gpt-6.1-sol", None, id=cell.id) for cell in CELLS),
+        pytest.param(CELLS[0], "gpt-5.5", None, id="B0-no-default-effort"),
+        pytest.param(CELLS[0], "gpt-6.1-sol", "low", id="B0-explicit-effort"),
+    ],
+)
 def test_the_driver_gets_the_scripted_outcome(
     cell: Cell,
+    model: str,
+    effort: str | None,
     admin_dsn: str,
     db_prefix: str,
     run_database: str,
@@ -307,7 +325,15 @@ def test_the_driver_gets_the_scripted_outcome(
             services.append(gateway)
             gateway_url = gateway.url
         proxy_url, record_path = start_proxy(proxy_process, tmp_path, scenario, cell.config)
-        done = run_driver(run, scenario, proxy_url, gateway=gateway_url, simulator=simulator.url)
+        done = run_driver(
+            run,
+            scenario,
+            proxy_url,
+            gateway=gateway_url,
+            simulator=simulator.url,
+            model=model,
+            effort=effort,
+        )
         asyncio.run(
             end_run(run, admin_dsn=admin_dsn, simulator_url=simulator.url, gateway_url=gateway_url)
         )
@@ -331,6 +357,12 @@ def test_the_driver_gets_the_scripted_outcome(
     assert {call["episode"] for call in calls} == {"ep-1"}
     for call in calls:
         body = call["request"]
+        assert body["model"] == model
+        assert "text" not in body
+        if effort is None:
+            assert "reasoning" not in body
+        else:
+            assert body["reasoning"] == {"effort": effort}
         assert body.get("previous_response_id") is None
         assert body.get("conversation") is None
         assert body.get("stream") in (None, False)

@@ -15,7 +15,7 @@ The driver is an external agent of the split topology (`docs/your-own-agent.md`)
   `Agent(instructions=None)` sends none.
 
 Switched off or left at its default: tracing (it uploads to OpenAI), SDK-level retries
-(`max_retries=0` on the client, no `ModelSettings.retry`, `max_retry_attempts=0` on the MCP
+(`max_retries=0` on the client, no `ModelSettings.retry`, the native retry default on the MCP
 server), handoffs, guardrails, sessions and memory. See the README for the list.
 
 SDK calls used (openai-agents 0.26.0, openai 3.60.0, installed under `.venv`):
@@ -29,7 +29,7 @@ SDK calls used (openai-agents 0.26.0, openai 3.60.0, installed under `.venv`):
 params_json_schema=, on_invoke_tool=, strict_json_schema=)` (`agents/tool.py`);
 `agents.default_tool_error_function(ctx, error)` (`agents/tool.py`);
 `agents.mcp.MCPServerStreamableHttp(params=, cache_tools_list=, name=,
-client_session_timeout_seconds=, max_retry_attempts=)` used as an async context manager
+client_session_timeout_seconds=)` used as an async context manager
 (`agents/mcp/server.py`); `agents.exceptions.MaxTurnsExceeded` (`agents/exceptions.py`);
 `openai.AsyncOpenAI(api_key=, base_url=, max_retries=, http_client=)` and
 `openai.DefaultAsyncHttpxClient(trust_env=)` (`openai/__init__.py`, `openai/_client.py`).
@@ -47,6 +47,7 @@ import httpx2
 from agents import (
     Agent,
     FunctionTool,
+    ModelSettings,
     OpenAIProvider,
     RunConfig,
     Runner,
@@ -57,6 +58,7 @@ from agents.exceptions import MaxTurnsExceeded
 from agents.mcp import MCPServerStreamableHttp
 from agents.tool_context import ToolContext
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from openai.types.shared import Reasoning, ReasoningEffort
 from pydantic import ValidationError
 
 from fivefold.agents.tools import BASELINE_TOOLS, STATUS_TOOLS
@@ -184,8 +186,8 @@ def gateway_server(url: str, timeouts: Timeouts) -> MCPServerStreamableHttp:
 
     The SDK's read timeout is one value for every tool (`client_session_timeout_seconds`,
     default 5 s). It is set to the longest FiveFold allows any call, a status wait of
-    `max_wait_ms` plus T, so the SDK never ends a call the gateway still answers. A call
-    that fails is not retried (`max_retry_attempts=0`).
+    `max_wait_ms` plus T, so the SDK never ends a call the gateway still answers. The client
+    uses the SDK default of zero retries.
     """
     longest_s = (timeouts.max_wait_ms + timeouts.t_ms) / 1000
 
@@ -205,7 +207,6 @@ def gateway_server(url: str, timeouts: Timeouts) -> MCPServerStreamableHttp:
         cache_tools_list=True,
         name="fivefold-gateway",
         client_session_timeout_seconds=longest_s,
-        max_retry_attempts=0,
     )
 
 
@@ -224,6 +225,7 @@ async def run_episode(
     secret: str | None = None,
     max_turns: int = MAX_TURNS,
     on_ready: Callable[[list[str]], None] | None = None,
+    reasoning_effort: ReasoningEffort = None,
 ) -> Episode:
     """Run the procurement task once. `model_base_url` is the proxy's episode URL.
 
@@ -233,7 +235,15 @@ async def run_episode(
     timeouts = timeouts_of(scenario)
     client = model_client(model_base_url)
     provider = OpenAIProvider(openai_client=client, use_responses=True)
-    run_config = RunConfig(model_provider=provider, tracing_disabled=True)
+    run_config = RunConfig(
+        model_provider=provider,
+        tracing_disabled=True,
+        model_settings=(
+            ModelSettings(reasoning=Reasoning(effort=reasoning_effort))
+            if reasoning_effort is not None
+            else None
+        ),
+    )
     try:
         if config == "B0":
             if simulator_url is None or secret is None:
@@ -266,6 +276,7 @@ def _agent(model: str, *, tools: list[Any], servers: list[Any]) -> Agent[None]:
         tools=tools,
         mcp_servers=servers,
         model=model,
+        model_settings=ModelSettings(),
     )
 
 

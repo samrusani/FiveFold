@@ -54,7 +54,7 @@ The Agents SDK does not retry a tool. When the order's answer is lost, the tool 
 | Turn limit | 30 (`MAX_TURNS`; the SDK's default is 10). The scripted policy made 7 model calls in the no-fault G2 cell and 10 in B0 with F2. A turn is one model call and the tool calls it asks for. Past the limit the SDK raises `MaxTurnsExceeded` and the driver ends with no final report. |
 | Tracing | Off: `set_tracing_disabled(True)` and `RunConfig(tracing_disabled=True)`. The SDK uploads traces to OpenAI by default. The Dockerfile also sets `OPENAI_AGENTS_DISABLE_TRACING=1`. |
 | Model retries | `max_retries=0` on the client; `ModelSettings.retry` is unset (the SDK's own runner retry is opt-in). |
-| Tool retries | None. MCP: `max_retry_attempts=0`, so the SDK's isolated-session retry of a failed call (`MCPServerStreamableHttp`) never runs. B0: a failed call is not resent. |
+| Tool retries | None. MCP keeps the SDK default, zero retries, so the SDK's isolated-session retry of a failed call (`MCPServerStreamableHttp`) never runs. B0: a failed call is not resent. |
 | Built-in tools | None. Only FiveFold's tools are given. No handoffs, guardrails, sessions or memory. |
 | API key | A dummy. The proxy holds the provider's key. |
 
@@ -62,10 +62,10 @@ The retry rows matter: the SDK's MCP client can replay a call in a fresh session
 
 ## To disclose in the fixed-model comparison
 
-- **Defaults added for some model names.** The SDK adds `text.verbosity="low"` to every request for `gpt-6.1-sol`, and a default `reasoning.effort` for some names (it sends `effort: none` for `gpt-5.5`). This was seen in the proxy's record for the scripted backend with those model names, no real model. Record 0027 holds the effort fixed across the three SDKs, so the maintainer should decide whether to set it explicitly here, and whether `verbosity` stays at the SDK's value. The driver changes neither. A request for a model whose name the SDK does not match (the preflight's `gpt-test`) carries neither.
+- **Model settings.** An explicit empty `Agent.model_settings` suppresses SDK defaults for verbosity and effort. `--reasoning-effort` sends only the chosen effort as `reasoning.effort`. The proxy preflight checks the body for GPT-6.1 Sol, a model that would receive default effort (GPT-5.5), and an explicit effort. Checked in openai-agents 0.26.0, `agents/agent.py` and `agents/run_internal/turn_preparation.py`, and OpenAI Python 3.60.0, `openai/types/shared/reasoning.py`.
 - **Tool failures become one fixed sentence.** A B0 call that times out, gets a 5xx, or fails validation returns the SDK's `default_tool_error_function` text: `An error occurred while running the tool.` The model sees no detail and no retry hint. FiveFold's agent hands the framework's error to the model after its retries. The same text covers MCP failures that the SDK converts (its default `failure_error_function`).
 - **No automatic resend of a lost call.** See the B0 with F2 finding above. A framework that retries and one that does not reach different outcomes after a lost answer.
-- **The request body.** The first request has `include: []`, `input`, `model`, `tools` and, for the names above, `text` and `reasoning`. It has no `instructions`, `store`, `parallel_tool_calls`, `temperature` or `stream`.
+- **The request body.** The first request has `include: []`, `input`, `model`, `tools` and adds `reasoning` only when an effort was supplied. It has no `instructions`, `store`, `parallel_tool_calls`, `temperature` or `stream`.
 - **No planning, memory or retries added by the SDK** could be seen in the record beyond those above. Parallel tool calls are not switched off: the SDK leaves `parallel_tool_calls` unset, so a real model may ask for several calls in one turn. The scripted backend answers one call per request, so the preflight does not show how the SDK runs parallel calls.
 - **The SDK's tool schemas.** B0 sends `model_json_schema()`, which carries `title` and `description` fields. The in-process agent's tools pass through LangChain's converter, which may trim them. The names, descriptions and fields are the same; the exact schema text may differ.
 

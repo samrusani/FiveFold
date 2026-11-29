@@ -39,6 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gateway-url", help="the gateway's MCP endpoint (G1, G2)")
     parser.add_argument("--simulator-url", help="the simulator's service (B0)")
     parser.add_argument("--token-file", type=Path, help="the agent's credential (B0)")
+    parser.add_argument("--reasoning-effort", help="send an explicit, shared reasoning effort")
     parser.add_argument("--max-turns", type=int, default=MAX_TURNS)
     args = parser.parse_args(argv)
     secret = None
@@ -56,6 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 simulator_url=args.simulator_url,
                 secret=secret,
                 max_turns=args.max_turns,
+                reasoning_effort=args.reasoning_effort,
             )
         )
     except ValueError as error:
