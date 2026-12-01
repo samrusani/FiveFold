@@ -1,0 +1,121 @@
+# External evaluation runbook
+
+Use [record 0027](../../docs/adr/0027-external-evaluation-protocol.md) for the cells,
+models and analysis. Set up the pinned tools in [CONTRIBUTING](../../CONTRIBUTING.md).
+Run the zero-cost checks before review.
+
+```sh
+make preflight-openai-agents preflight-google-adk preflight-crewai
+uv run --project experiments/external-agents/proxy --locked pytest -q
+```
+
+Before collecting data, freeze the split plans, driver image digests, model
+IDs and settings, server builds and price file. Use a clean checkout of
+`v0.3.0a1`. The maintainer cuts the tag after the release gates pass and
+authorizes the free parts. A dated amendment sets the paid budgets and
+names the local machine, the second local model and the common SDK effort.
+
+## Prepare the manifest and estimate spend
+
+Run `runbook.py manifest` with one `--model PROVIDER:MODEL` per model, one
+`--scenario PATH` per scenario and one `--split-plan PATH` per frozen plan.
+Use `--preflight` for a clean untagged checkout and label its output as a
+preflight. The command writes JSON to stdout with the tag, full commit,
+scenario digests, driver lock hashes, model IDs, upstream server commits
+and the dated price file hash. Keep the image, local model and runtime
+digests with it.
+
+```sh
+uv run --locked python experiments/external-agents/runbook.py manifest \
+  --prices prices/api-2026-11-29.yaml --model openai:gpt-6.1-sol \
+  --split-plan "$PLAN" > "$MANIFEST"
+uv run --locked python experiments/external-agents/runbook.py estimate \
+  --prices prices/api-2026-11-29.yaml --model openai:gpt-6.1-sol \
+  --input-tokens "$INPUT" --output-tokens "$OUTPUT" \
+  --cache-read-tokens "$READ" --cache-write-tokens "$WRITE" \
+  --calibration-episodes 3 --planned-episodes 288
+```
+
+Use the summed calibration counts. Input includes cache reads and writes.
+Add `--cache-write-1h-tokens` for the one-hour subset of Anthropic writes.
+The estimate uses the default OpenAI cache write lifetime. Leave other
+cache lifetimes and explicit Gemini storage outside this comparison.
+The estimate covers calibration plus the planned study. Calibration is
+three no-fault C2 episodes at seed 7 for each SDK or paid Part 2 model.
+It counts against the cap and stays out of the analysis.
+
+## Part 1. Frameworks
+
+For one episode, start the split stack with its frozen plan. Use a fresh
+run directory between episodes. See the [split topology guide](../../docs/your-own-agent.md)
+for starting the services and reaching the gateway or simulator.
+
+```sh
+docker compose --profile split run --rm split start \
+  --scenario scenarios/dev/dev-001-single-po.yaml --config "$CONFIG" \
+  --contract "$CONTRACT" --seed "$SEED" --plan "$PLAN" --model gpt-6.1-sol
+docker compose --profile split up --detach --wait simulator gateway
+# Run one of the linked driver commands against the proxy's episode URL.
+docker compose --profile split run --rm split end
+docker compose --profile split run --rm split score > "$RESULT"
+```
+
+Use the [OpenAI Agents SDK](openai-agents/README.md),
+[Google ADK](google-adk/README.md) or [CrewAI](crewai/README.md) command.
+In G1 and G2, put the driver and proxy on the agent network. Only the
+proxy reaches its upstream. Give the driver the gateway MCP URL and no
+simulator credential. In B0, use the direct URL and that episode's agent
+token. Use one distinct proxy episode ID per cell and seed. Run every
+matched cell and configuration at seed 7, then 8, then 9, with the SDKs
+in the same seeded blocks.
+
+For the approved paid configuration, the [proxy](proxy/README.md) starts
+with `--backend provider --upstream-url "$UPSTREAM" --api-key-env "$KEY_VAR"
+--budget "$BUDGET"`. It refuses startup without the budget file, refuses
+unpriced or over-cap requests, and stops forwarding on unknown spend.
+The budget file needs the accepted amendment's date, prices and both
+caps. A proxy restart needs a new record and budget that accounts for
+the previous spend.
+
+## Part 2. Models
+
+Use the 64 shared dev-001 fault cells in each of B0, G1 and G2. Freeze
+the selected cells with the manifest. The study command orders episodes
+by seed, then cell and configuration.
+
+```sh
+FIVEFOLD_LIVE=1 uv run --locked python -m fivefold.harness.study \
+  --out "$OUT" --scenario scenarios/dev/dev-001-single-po.yaml \
+  --configs B0 G1 G2 --cells "$@" --seed 7 --episodes 3 \
+  --live "$MODEL" --spend-cap-usd "$CAP" --prices "$PRICES"
+```
+
+Set positional arguments to the approved fault cells. Use `ollama:qwen3:8b`
+or the second approved local model for a free run. Start the approved
+local runtime first and record content digests. Use `--cells none
+--contracts C2 --episodes 1 --seed 7` for the calibration. The study CLI
+requires explicit live mode, a positive cap and a price file. Its cap is
+study-wide. Before paid Part 2, the run setup must enforce the approved
+per-episode cap and a remaining-charge check before each paid call.
+
+## Part 3. MCP servers
+
+Build the two pinned servers and substitute their build roots in the three
+fixtures. Follow the [MCP fixtures](../mcp-servers/README.md) instructions.
+Run one disposable namespace per fixture and seed, seed 7 first, then 8
+and 9. Keep each raw JSON report. Record 0027 sets the review period before
+any result is published.
+
+```sh
+uv run --locked python -m fivefold.conformance --fixture "$FIXTURE" --seed "$SEED" \
+  --json > "$RESULT"
+```
+
+## Save and replay
+
+Save the manifest, frozen plans, dated prices, cassettes or proxy records,
+raw results and analysis scripts with content digests. Remove credentials
+and incidental personal data before sharing. Keep any withheld artifact
+and the reason in the manifest. Publish with the tagged release after
+review. Check out that tag to replay the evaluation cassettes. Keep
+preflight records and missing episodes out of the measured denominators.
