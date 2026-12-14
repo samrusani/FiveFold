@@ -8,6 +8,7 @@ import json
 import subprocess
 from collections.abc import Sequence
 from decimal import Decimal
+from math import ceil
 from pathlib import Path
 
 from fivefold.domain.prices import load_price_file
@@ -72,6 +73,17 @@ def manifest(args: argparse.Namespace) -> dict[str, object]:
                 "file": path.as_posix(),
                 "id": scenario.id,
                 "scenario_digest": scenario_digest(scenario),
+                "crewai_mcp": {
+                    "attempts": 3,
+                    "default_execution_timeout_s": 30,
+                    "max_status_execution_timeout_s": max(
+                        30,
+                        ceil(
+                            (scenario.params.max_wait_ms + scenario.params.dispatch_timeout_ms)
+                            / 1000
+                        ),
+                    ),
+                },
             }
         )
     return {

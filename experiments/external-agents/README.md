@@ -21,7 +21,8 @@ Run `runbook.py manifest` with one `--model PROVIDER:MODEL` per model, one
 `--scenario PATH` per scenario and one `--split-plan PATH` per frozen plan.
 Use `--preflight` for a clean untagged checkout and label its output as a
 preflight. The command writes JSON to stdout with the tag, full commit,
-scenario digests, driver lock hashes, model IDs, upstream server commits
+scenario digests, driver lock hashes, CrewAI MCP limits per scenario, model IDs,
+upstream server commits
 and the dated price file hash. Keep the image, local model and runtime
 digests with it.
 
