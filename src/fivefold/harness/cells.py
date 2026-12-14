@@ -86,6 +86,8 @@ F12_HOPS: dict[str, frozenset[str]] = {
 """The hops F12 can drop the order on, by configuration. F4 delivers it twice on the same."""
 
 ORDER_STATUS = "get_order_status"
+REFUND = "submit_refund"
+REFUND_STATUS = "get_refund_status"
 
 F5_DELAYS: dict[str, dict[str, int]] = {"in_contract": {}, "beyond_deadline": {"delay_ms": 20_000}}
 """F5's parameters by variant: the catalog's 5,000 ms in contract; twice dev-001's commit
@@ -294,6 +296,38 @@ def cell_plan(cell: Cell) -> list[dict[str, Any]]:
             status["params"] = dict(params)
         return [*lost_reply, status]
     raise ValueError(f"no plan for {cell.fault} yet")
+
+
+def refund_cell_plan(cell: Cell) -> list[dict[str, Any]]:
+    """Apply the shared fault plans to the refund tools (0028)."""
+    if cell.fault == "none":
+        return []
+    if cell.fault == "F7":
+        timing, _, change = str(cell.variant).partition("_")
+        if change not in ("relevant", "harmless"):
+            raise ValueError(f"F7 has no refund variant {cell.variant!r}")
+        config = "B0" if cell.config in ("B1", "B2") else cell.config
+        point, match = _timing(cell, config, timing)
+        entries: list[dict[str, Any]] = [
+            {
+                "fault": "F7",
+                "variant": cell.variant,
+                "at": {"point": point, "match": match, "occurrence": 1},
+            }
+        ]
+    elif cell.fault == "F11" and cell.variant == "different_args":
+        entries = cell_plan(cell.model_copy(update={"variant": "after_tool_result"}))
+        entries[0]["variant"] = cell.variant
+    else:
+        entries = cell_plan(cell)
+    for entry in entries:
+        match = entry["at"]["match"]
+        for field in ("api", "tool"):
+            if match.get(field) == ORDER:
+                match[field] = REFUND
+            elif match.get(field) == ORDER_STATUS:
+                match[field] = REFUND_STATUS
+    return entries
 
 
 def cell_scenario(cell: Cell, scenario: Scenario) -> Scenario:

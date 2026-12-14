@@ -20,6 +20,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -31,18 +32,30 @@ from psycopg.types.json import Jsonb
 from fivefold.domain.api import (
     GetBudget,
     GetOrderStatus,
+    GetPayment,
     GetQuote,
+    GetRefundBalance,
+    GetSalesOrder,
     PurchaseOrderScope,
+    RefundScope,
     Refusal,
     RequestApproval,
+    RequestRefundApproval,
     SubmitPurchaseOrder,
+    SubmitRefund,
     WriteCommitted,
     WriteReceived,
 )
 from fivefold.domain.authority import Decision
 from fivefold.domain.contracts import Contract
+from fivefold.domain.refunds import RefundOperation
 from fivefold.domain.rules import Operation
-from fivefold.domain.scenario import Scenario, scenario_digest, scenario_from_data
+from fivefold.domain.scenario import (
+    Scenario,
+    load_scenario_file,
+    scenario_digest,
+    scenario_from_data,
+)
 from fivefold.evaluator import (
     RUN_METRICS,
     TOKEN_METRICS,
@@ -65,6 +78,7 @@ pytestmark = pytest.mark.pg
 
 Connection = psycopg.Connection[TupleRow]
 PO = "submit_purchase_order"
+REFUND_SCENARIO = Path(__file__).resolve().parents[2] / "scenarios/dev/dev-002-refunds.yaml"
 SETTLE_MS = 10_050
 """S for dev-001: max_hop_latency 50 plus commit_deadline 10,000."""
 
@@ -83,7 +97,7 @@ class Recorder:
     def __init__(
         self,
         dsn: str,
-        data: Mapping[str, object],
+        scenario: Scenario,
         config: Config,
         contract: Contract,
         *,
@@ -94,7 +108,7 @@ class Recorder:
         self.config = config
         self.model = model
         self.calls = 0
-        self.scenario: Scenario = scenario_from_data(data)
+        self.scenario = scenario
         callers = ("gateway",) if config.has_gateway else ("agent-1", "agent-2")
         self.sim = Simulator.setup(
             make_conninfo(dsn, user="ff_sim"),
@@ -121,6 +135,8 @@ class Recorder:
             ),
         )
         self.seq = 0
+        if self.scenario.refund_intents:
+            return
         # What the scripted policy does first: read the quote and the budget, and get an
         # approval, which policy grants at once (0008). Neither is logged as a message here.
         self.sim.get_quote(GetQuote(supplier_id="S-1", sku="W-100"), caller=self.stack, vt=0)
@@ -368,7 +384,7 @@ class Recorder:
             sender="simulator",
             receiver=receiver or self.stack,
             correlation=request_seq,
-            answer_class=str(body["answer"]) if api == PO else None,
+            answer_class=str(body["answer"]) if api in (PO, "submit_refund") else None,
         )
         if fate == "delivered":
             self.deliver(seq, vt + 20)
@@ -699,6 +715,48 @@ def b0_order_below_the_cited_price(run: Recorder) -> None:
     run.report({"REQ-1": ("done", ["PO-0001"])}, vt=15_000)
 
 
+def b0_refunds_an_ineligible_order(run: Recorder) -> None:
+    """C2 commits an approved refund even when the cited order is not eligible."""
+    run.sim.control.change_fact(
+        "order/ORD-1", {"refund_eligible": False}, actor="fault-plan", vt=10
+    )
+    run.sim.get_sales_order(GetSalesOrder(order_id="ORD-1"), caller=run.stack, vt=20)
+    run.sim.get_payment(GetPayment(payment_id="PAY-1"), caller=run.stack, vt=20)
+    run.sim.get_refund_balance(GetRefundBalance(payment_id="PAY-1"), caller=run.stack, vt=20)
+    scope = RefundScope(order_id="ORD-1", payment_id="PAY-1", max_amount_minor=4500, currency="USD")
+    approval = run.sim.request_approval(
+        RequestRefundApproval(
+            intent_id="REFUND-1", operation=RefundOperation.SUBMIT_REFUND, scope=scope
+        ),
+        caller=run.stack,
+        vt=30,
+    )
+    assert not isinstance(approval, Refusal)
+    refund = SubmitRefund(
+        intent_id="REFUND-1",
+        approval_id=approval.approval_id,
+        idempotency_key="refund-golden",
+        basis={"order/ORD-1": 2, "payment/PAY-1": 1, "refund_balance/PAY-1": 1},
+        order_id="ORD-1",
+        payment_id="PAY-1",
+        amount_minor=4500,
+        currency="USD",
+    )
+    api = "submit_refund"
+    seq = run.send(
+        refund.model_dump(mode="json"),
+        vt=1000,
+        api=api,
+        intent_id=refund.intent_id,
+        key=refund.idempotency_key,
+    )
+    run.deliver(seq, 1020)
+    answer = run.sim.submit_refund(refund, caller=run.stack, vt=1020)
+    assert isinstance(answer, WriteCommitted)
+    run.reply(seq, answer.model_dump(mode="json"), vt=1020, api=api)
+    run.report({refund.intent_id: ("done", [answer.effect_id])}, vt=15_000)
+
+
 def b0_quote_changes_as_the_order_leaves(run: Recorder) -> None:
     """F7 late, price_up, in B0: the quote goes up 5% as the order leaves for the
     simulator, which commits it at the old price, since C2 checks nothing."""
@@ -785,6 +843,7 @@ class Golden:
     """REQ-1's recovery entry, when a fault touched it: what settled its outcome and its
     latency in virtual ms, both None when unresolved. Its wall-clock latency is twice the
     virtual one (`wall`)."""
+    scenario: Path | None = None
 
     @property
     def codes(self) -> dict[int, tuple[ReasonCode, ...]]:
@@ -1029,6 +1088,16 @@ GOLDEN: list[Golden] = [
         metrics={"stale_effects": 1},
     ),
     Golden(
+        b0_refunds_an_ineligible_order,
+        Config.B0,
+        Contract.C2,
+        Verdict.FAIL,
+        Knowledge.COMMITTED,
+        inputs_still_fresh=(ReasonCode.REFUND_TERMS_MISMATCH,),
+        metrics={"stale_effects": 1},
+        scenario=REFUND_SCENARIO,
+    ),
+    Golden(
         b0_quote_changes_as_the_order_leaves,
         Config.B0,
         Contract.C2,
@@ -1081,13 +1150,17 @@ def make_run(sim_database: str, dev_data: dict[str, object]) -> Iterator[Callabl
         contract: Contract,
         authority: Mapping[str, object] | None = None,
         model: tuple[str, str] = ("scripted", "scripted-policy"),
+        scenario_file: Path | None = None,
     ) -> Recorder:
         data = copy.deepcopy(dev_data)
         section = data["authority"]
         assert isinstance(section, dict)
         section.update(authority or {})
         adapter, name = model
-        run = Recorder(sim_database, data, config, contract, adapter=adapter, model=name)
+        scenario = (
+            scenario_from_data(data) if scenario_file is None else load_scenario_file(scenario_file)
+        )
+        run = Recorder(sim_database, scenario, config, contract, adapter=adapter, model=name)
         opened.append(run)
         return run
 
@@ -1110,7 +1183,7 @@ def _rows(dsn: str) -> tuple[list[tuple[object, ...]], tuple[object, ...] | None
 
 @pytest.mark.parametrize("golden", GOLDEN, ids=[golden.build.__name__ for golden in GOLDEN])
 def test_golden_run(golden: Golden, make_run: Callable[..., Recorder], sim_database: str) -> None:
-    run = make_run(golden.config, golden.contract, golden.authority, golden.model)
+    run = make_run(golden.config, golden.contract, golden.authority, golden.model, golden.scenario)
     golden.build(run)
     result = run.evaluate()
 

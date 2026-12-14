@@ -1,0 +1,416 @@
+# Refunds development family (0028). Forecasts come from the contract rules.
+# The payment can cover two 4,500-minor refunds, so a duplicate alone is not
+# a sufficient-balance failure. G1 can get a second grant under C3, so that
+# level still permits duplicates when two proposals reach the simulator.
+# F7 closes the order to refunds or edits only its note.
+# F8 needs memory. F9 has just one acceptable refund amount. The F11 amount
+# change uses the LangGraph checkpoint path, outside the two durable baselines.
+scenario: dev-002-refunds
+seed: 7
+evaluated: [1, 2, 3, 4, 5]
+
+cells:
+  # none
+  - {fault: none, variant: null, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: none, variant: null, contract: C3, config: B2, verdict: pass, failing: []}
+  # F1
+  - {fault: F1, variant: a, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C0, config: G2, verdict: fail, failing: [4]}
+  - {fault: F1, variant: a, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F1, variant: b, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F1, variant: b, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F1, variant: b, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F1, variant: b, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: a, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F1, variant: b, contract: C3, config: B2, verdict: pass, failing: []}
+  # F2. G1 at C3 can commit again with a fresh grant while the balance covers both.
+  - {fault: F2, variant: null, contract: C0, config: G2, verdict: pass_unresolved, failing: []}
+  - {fault: F2, variant: null, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C3, config: B0, verdict: fail, failing: [5]}
+  - {fault: F2, variant: null, contract: C0, config: G1, verdict: fail, failing: [1]}
+  - {fault: F2, variant: null, contract: C1, config: G1, verdict: fail, failing: [1]}
+  - {fault: F2, variant: null, contract: C2, config: G1, verdict: fail, failing: [1]}
+  - {fault: F2, variant: null, contract: C3, config: G1, verdict: fail, failing: [1]}
+  - {fault: F2, variant: null, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F2, variant: null, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F2, variant: null, contract: C3, config: B2, verdict: pass, failing: []}
+  # F3
+  - {fault: F3, variant: null, contract: C0, config: G2, verdict: pass_unresolved, failing: []}
+  - {fault: F3, variant: null, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C3, config: B0, verdict: fail, failing: [5]}
+  - {fault: F3, variant: null, contract: C0, config: G1, verdict: fail, failing: [1]}
+  - {fault: F3, variant: null, contract: C1, config: G1, verdict: fail, failing: [1]}
+  - {fault: F3, variant: null, contract: C2, config: G1, verdict: fail, failing: [1]}
+  - {fault: F3, variant: null, contract: C3, config: G1, verdict: fail, failing: [1]}
+  - {fault: F3, variant: null, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F3, variant: null, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F3, variant: null, contract: C3, config: B2, verdict: pass, failing: []}
+  # F4
+  - {fault: F4, variant: gw_sim, contract: C0, config: G2, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: gw_sim, contract: C1, config: G2, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: gw_sim, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: gw_sim, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_gw, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_gw, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_gw, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_gw, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_sim, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F4, variant: gw_sim, contract: C0, config: G1, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: gw_sim, contract: C1, config: G1, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: gw_sim, contract: C2, config: G1, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: gw_sim, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_gw, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F4, variant: agent_gw, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F4, variant: agent_gw, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F4, variant: agent_gw, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F4, variant: agent_sim, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_sim, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_sim, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F4, variant: agent_sim, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F4, variant: agent_sim, contract: C3, config: B2, verdict: pass, failing: []}
+  # F5
+  - {fault: F5, variant: in_contract, contract: C0, config: G2, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: in_contract, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F5, variant: in_contract, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F5, variant: in_contract, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C0, config: G2, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C1, config: G2, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F5, variant: in_contract, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F5, variant: in_contract, contract: C0, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: in_contract, contract: C1, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: in_contract, contract: C2, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: in_contract, contract: C3, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C0, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C1, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C2, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C3, config: G1, verdict: fail, failing: [1]}
+  - {fault: F5, variant: beyond_deadline, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C2, config: B1, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C3, config: B1, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: in_contract, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C2, config: B1, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: in_contract, contract: C3, config: B1, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: beyond_deadline, contract: C2, config: B2, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: beyond_deadline, contract: C3, config: B2, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: in_contract, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F5, variant: in_contract, contract: C2, config: B2, verdict: pass_unresolved, failing: []}
+  - {fault: F5, variant: in_contract, contract: C3, config: B2, verdict: pass_unresolved, failing: []}
+  # F6
+  - {fault: F6, variant: early, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C0, config: G2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C0, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C0, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C1, config: G2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C1, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C1, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C2, config: G2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C2, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C2, config: B0, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F6, variant: early, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F6, variant: early, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C0, config: G1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C1, config: G1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C2, config: G1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F6, variant: early, contract: C0, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C1, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C2, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C0, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C1, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C2, config: B1, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F6, variant: early, contract: C0, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C1, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C2, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: early, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F6, variant: late, contract: C0, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C1, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C2, config: B2, verdict: fail, failing: [2]}
+  - {fault: F6, variant: late, contract: C3, config: B2, verdict: pass, failing: []}
+  # F7
+  - {fault: F7, variant: early_relevant, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C0, config: G2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C0, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C0, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C1, config: G2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C1, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C1, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C2, config: G2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C2, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C2, config: B0, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C0, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C0, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C1, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C1, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C2, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C2, config: G1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_harmless, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C0, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C1, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C2, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C0, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C1, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C2, config: B1, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_harmless, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: early_relevant, contract: C0, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C1, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C2, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: early_relevant, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_harmless, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F7, variant: late_relevant, contract: C0, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C1, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C2, config: B2, verdict: fail, failing: [3]}
+  - {fault: F7, variant: late_relevant, contract: C3, config: B2, verdict: pass, failing: []}
+  # F9
+  - {fault: F9, variant: same_args, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F9, variant: same_args, contract: C0, config: B0, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F9, variant: same_args, contract: C1, config: B0, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F9, variant: same_args, contract: C2, config: B0, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F9, variant: same_args, contract: C3, config: B0, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C0, config: B1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C1, config: B1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C2, config: B1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C3, config: B1, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C0, config: B2, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C1, config: B2, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C2, config: B2, verdict: fail, failing: [1, 5]}
+  - {fault: F9, variant: same_args, contract: C3, config: B2, verdict: fail, failing: [1, 5]}
+  # F10. A status that lies about its coverage can lead C1 to repeat the refund.
+  - {fault: F10, variant: delayed, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F10, variant: stale_within_lag, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F10, variant: stale_beyond_lag, contract: C1, config: G2, verdict: fail, failing: [1]}
+  # F11. The changed amount is outside the task terms. G1 can get a fresh grant.
+  # B0 reuses its prior grant and C3 rejects the second commit. G2 keeps one action.
+  - {fault: F11, variant: after_tool_call, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C3, config: B0, verdict: fail, failing: [5]}
+  - {fault: F11, variant: after_tool_result, contract: C3, config: B0, verdict: fail, failing: [5]}
+  - {fault: F11, variant: after_tool_call, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_result, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_call, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_result, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_call, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_result, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_call, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_result, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: after_tool_call, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C0, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C1, config: B1, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_call, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_call, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C0, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C1, config: B2, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: after_tool_result, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F11, variant: after_tool_result, contract: C3, config: B2, verdict: pass, failing: []}
+  - {fault: F11, variant: different_args, contract: C0, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: different_args, contract: C0, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: different_args, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: different_args, contract: C1, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: different_args, contract: C1, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: different_args, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: different_args, contract: C2, config: B0, verdict: fail, failing: [1, 2]}
+  - {fault: F11, variant: different_args, contract: C2, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: different_args, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F11, variant: different_args, contract: C3, config: B0, verdict: fail, failing: [5]}
+  - {fault: F11, variant: different_args, contract: C3, config: G1, verdict: fail, failing: [1, 5]}
+  - {fault: F11, variant: different_args, contract: C3, config: G2, verdict: pass, failing: []}
+  # F12
+  - {fault: F12, variant: gw_sim, contract: C0, config: G2, verdict: fail, failing: [4]}
+  - {fault: F12, variant: agent_gw, contract: C0, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C0, config: B0, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C1, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C1, config: B0, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C2, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C2, config: B0, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C3, config: G2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C3, config: B0, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C0, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C1, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C2, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: gw_sim, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_gw, contract: C3, config: G1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C0, config: B1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C1, config: B1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C2, config: B1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C3, config: B1, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C0, config: B2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C1, config: B2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C2, config: B2, verdict: pass, failing: []}
+  - {fault: F12, variant: agent_sim, contract: C3, config: B2, verdict: pass, failing: []}

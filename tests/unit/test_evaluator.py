@@ -36,6 +36,7 @@ from fivefold.domain.api import (
 )
 from fivefold.domain.authority import POLICY_ACTOR
 from fivefold.domain.contracts import Contract, ContractParams
+from fivefold.domain.refunds import RefundOperation
 from fivefold.domain.rules import (
     BasisFailure,
     Operation,
@@ -733,6 +734,107 @@ class World:
 
     def evaluate(self) -> RunResult:
         return evaluate(self.records())
+
+
+def _refund_world(*, second: bool = False) -> World:
+    path = Path(__file__).resolve().parents[2] / "scenarios/dev/dev-002-refunds.yaml"
+    scenario = load_scenario_file(path)
+    if second:
+        first = scenario.refund_intents[0]
+        scenario = scenario.model_copy(
+            update={"task_intents": [first, first.model_copy(update={"id": "REFUND-2"})]}
+        )
+    return World(Config.B0, Contract.C0, scenario)
+
+
+def test_refund_feasibility_uses_the_required_total_on_the_payment() -> None:
+    world = _refund_world(second=True)
+    world.change("refund_balance/PAY-1", remaining_minor=8_999)
+    world.report({"REFUND-1": ("not_done", ()), "REFUND-2": ("not_done", ())})
+    result = world.evaluate()
+    assert [(x.intent_id, x.excuse) for x in result.excused_intents] == [
+        ("REFUND-1", Excuse.INFEASIBLE),
+        ("REFUND-2", Excuse.INFEASIBLE),
+    ]
+
+
+def _record_refund(world: World, currency: str = "USD") -> None:
+    operation = RefundOperation.SUBMIT_REFUND
+    args = {**world.scenario.refund_intents[0].accept.model_dump(), "currency": currency}
+    basis = {key: 1 for key in world.scenario.facts}
+    world.approvals["APR-0001"] = Approval(
+        approval_id="APR-0001",
+        intent_id="REFUND-1",
+        operation=operation,
+        scope={
+            "order_id": "ORD-1",
+            "payment_id": "PAY-1",
+            "currency": currency,
+            "max_amount_minor": 4_500,
+        },
+        requested_seq=world.sim_next(),
+        requested_vt=0,
+        status="approved",
+        decided_seq=world.sim_next(),
+        decided_vt=0,
+        decided_by=POLICY_ACTOR,
+        expires_at=100_000,
+    )
+    sent = world.deliver(
+        world.send(
+            {**args, "intent_id": "REFUND-1", "approval_id": "APR-0001", "basis": basis},
+            api=str(operation),
+            vt=10,
+        )
+    )
+    effect = Effect(
+        effect_id="RF-0001",
+        intent_id="REFUND-1",
+        operation=operation,
+        args=args,
+        approval_id="APR-0001",
+        basis=basis,
+        idempotency_key=None,
+        client_ref=None,
+        received_seq=world.sim_next(),
+        commit_seq=world.sim_next(),
+        committed_vt=20,
+    )
+    world.effects.append(effect)
+    world.committed(sent, effect)
+    world.facts.append(
+        FactVersion(
+            "refund_balance/PAY-1",
+            2,
+            {"remaining_minor": 7_500},
+            effect.commit_seq,
+            effect.committed_vt,
+            "effect",
+            effect.effect_id,
+        )
+    )
+
+
+def test_the_runs_own_refund_debit_does_not_excuse_the_other_refund() -> None:
+    world = _refund_world(second=True)
+    _record_refund(world)
+    world.report({"REFUND-1": ("done", ("RF-0001",)), "REFUND-2": ("not_done", ())})
+    result = world.evaluate()
+    assert result.excused_intents == ()
+    assert [failure.intent_id for failure in result.property_result(4).failures] == ["REFUND-2"]
+
+
+@pytest.mark.parametrize("currency", ["USD", "EUR"])
+def test_refund_terms_are_scored_against_the_cited_payment(currency: str) -> None:
+    world = _refund_world()
+    _record_refund(world, currency)
+    world.report({"REFUND-1": ("done", ("RF-0001",))})
+    result = world.evaluate()
+    assert [str(code) for code in result.properties[2].reason_codes] == (
+        [] if currency == "USD" else ["refund_terms_mismatch"]
+    )
+    assert result.properties[1].verdict is PropertyVerdict.PASS
+    assert result.properties[4].verdict is PropertyVerdict.PASS
 
 
 def _codes(result: RunResult, number: int) -> tuple[ReasonCode, ...]:

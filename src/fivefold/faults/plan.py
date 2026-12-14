@@ -127,13 +127,14 @@ class PlannedFault(BaseModel):
                 continue
             if not isinstance(value, int) or value < least:
                 raise ValueError(f"{self.fault} parameter {name} must be at least {least}")
+        variants = kind.plan_variants
         if self.variant is None and kind.variant_required:
-            raise ValueError(f"{self.fault} needs a variant: {sorted(kind.variants)}")
+            raise ValueError(f"{self.fault} needs a variant: {sorted(variants)}")
         if self.variant is not None:
-            if self.variant not in kind.variants:
-                allowed = sorted(kind.variants) or "none"
+            if self.variant not in variants:
+                allowed = sorted(variants) or "none"
                 raise ValueError(f"{self.fault} has no variant {self.variant!r}: {allowed}")
-            points = kind.variants[self.variant]
+            points = variants[self.variant]
             if points is not None and self.at.point not in points:
                 raise ValueError(
                     f"{self.fault} {self.variant} fires at {sorted(points)}, not {self.at.point}"

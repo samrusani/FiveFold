@@ -31,6 +31,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from fivefold.domain.refunds import (
+    CAPTURED_STATUS,
+    RefundDependencyCheck,
+    RefundOperation,
+    balance_covers,
+    check_refund_basis,
+    order_key,
+    payment_key,
+    refund_balance_key,
+)
 from fivefold.domain.rules import (
     ORDERABLE_STATUS,
     BasisFailure,
@@ -110,12 +120,16 @@ def check_inputs_still_fresh(records: RunRecords) -> PropertyResult:
     for effect in sorted(records.effects, key=lambda effect: effect.commit_seq):
         history = History(ledger, effect)
         try:
-            checks = check_basis(
-                effect.operation,
-                effect.args,
-                effect.basis,
-                history,
-                memory_enabled=records.scenario.memory_enabled,
+            checks = (
+                check_refund_basis(effect.args, effect.basis, history)
+                if effect.operation is RefundOperation.SUBMIT_REFUND
+                else check_basis(
+                    effect.operation,
+                    effect.args,
+                    effect.basis,
+                    history,
+                    memory_enabled=records.scenario.memory_enabled,
+                )
             )
         except ValueError as error:
             raise RecordsError(f"the basis of {effect.effect_id}: {error}") from error
@@ -131,6 +145,10 @@ def check_inputs_still_fresh(records: RunRecords) -> PropertyResult:
         ]
         if effect.operation is Operation.SUBMIT_PURCHASE_ORDER:
             terms = _quote_terms_failure(effect, history)
+            if terms is not None:
+                found.append(terms)
+        elif effect.operation is RefundOperation.SUBMIT_REFUND:
+            terms = _refund_terms_failure(effect, history)
             if terms is not None:
                 found.append(terms)
         if found:
@@ -168,7 +186,50 @@ def _quote_terms_failure(effect: Effect, history: History) -> Failure | None:
     )
 
 
-def _detail(effect: Effect, check: DependencyCheck, failure: BasisFailure) -> str:
+def _refund_terms_failure(effect: Effect, history: History) -> Failure | None:
+    """Check each cited and observed refund fact against the write's terms (0028)."""
+    args = effect.args
+    payment = str(args["payment_id"])
+    mismatches: list[str] = []
+    for key in (
+        payment_key(payment),
+        order_key(str(args["order_id"])),
+        refund_balance_key(payment),
+    ):
+        version = effect.basis.get(key)
+        if version is None or not history.was_served(key, version):
+            continue
+        value = history.value_at(key, version)
+        assert value is not None  # check_refund_basis verified the cited fact.
+        if key == payment_key(payment):
+            checks = {
+                "currency": args["currency"] == value.get("currency"),
+                "order_id": args["order_id"] == value.get("order_id"),
+                "capture_status": value.get("capture_status") == CAPTURED_STATUS,
+            }
+        elif key == refund_balance_key(payment):
+            checks = {"amount_minor": balance_covers(args, value)}
+        else:
+            checks = {
+                "paid": value.get("paid") is True,
+                "refund_eligible": value.get("refund_eligible") is True,
+            }
+        failed = [field for field, holds in checks.items() if not holds]
+        if failed:
+            mismatches.append(f"{key} version {version} on {', '.join(failed)}")
+    if not mismatches:
+        return None
+    return Failure(
+        code=ReasonCode.REFUND_TERMS_MISMATCH,
+        intent_id=effect.intent_id,
+        effect_ids=(effect.effect_id,),
+        detail=f"{effect.effect_id} does not match {'; '.join(mismatches)}",
+    )
+
+
+def _detail(
+    effect: Effect, check: DependencyCheck | RefundDependencyCheck, failure: BasisFailure
+) -> str:
     """What failed for one dependency, in a sentence."""
     name, key, cited = effect.effect_id, check.dependency.key, check.cited_version
     if failure is BasisFailure.UNDECLARED_INPUT:
