@@ -1199,6 +1199,11 @@ def test_the_endpoint_serves_the_refund_calls_and_names_write_answer_classes(
             ("order", "get_sales_order", {"order_id": "ORD-1"}),
             ("payment", "get_payment", {"payment_id": "PAY-1"}),
             ("balance", "get_refund_balance", {"payment_id": "PAY-1"}),
+            (
+                "approval",
+                "request_approval",
+                RequestRefundApproval(intent_id="REFUND-1", scope=_scope()).model_dump(mode="json"),
+            ),
             ("refund", "submit_refund", _refund().model_dump(mode="json")),
             ("status", "get_refund_status", {"intent_id": "REFUND-1"}),
         ]:
@@ -1212,8 +1217,60 @@ def test_the_endpoint_serves_the_refund_calls_and_names_write_answer_classes(
     assert body("order")["key"] == "order/ORD-1"
     assert body("payment")["key"] == "payment/PAY-1"
     assert body("balance")["data"] == {"remaining_minor": 12_000}
+    assert (body("approval")["operation"], body("approval")["status"]) == (
+        "submit_refund",
+        "approved",
+    )
     assert (replies["refund"].answer_class, body("refund")["effect_id"]) == (
         "committed",
         "RF-0001",
     )
     assert [e["effect_id"] for e in body("status")["effects"]] == ["RF-0001"]
+
+
+@pytest.mark.parametrize(
+    ("wait", "commit", "visible"), [(0, None, False), (200, 80, True), (200, None, False)]
+)
+def test_direct_refund_status_waits_for_a_visible_effect_or_deadline(
+    make_refund_sim: SimFactory, wait: int, commit: int | None, visible: bool
+) -> None:
+    sim = make_refund_sim(Contract.C1)
+    scheduler = Scheduler()
+    transport = Transport(
+        scheduler,
+        MemoryHarnessLog(),
+        Generators(3).get("latency"),
+        max_hop_latency_ms=50,
+        faults=FaultInjector(parse_plan([])),
+    )
+    transport.serve("simulator", endpoint(sim, scheduler, poll_ms=20, max_wait_ms=200))
+    answers: list[StatusAnswer] = []
+
+    async def read() -> None:
+        reply = await transport.call(
+            hop="agent_sim",
+            sender=GW,
+            receiver="simulator",
+            api="get_refund_status",
+            body={"intent_id": "REFUND-1", "wait_ms": wait},
+            timeout_ms=1000,
+        )
+        answers.append(StatusAnswer.model_validate(reply.body))
+
+    async def write(at: int) -> None:
+        await scheduler.sleep(at)
+        assert isinstance(sim.submit_refund(_refund(), caller=GW, vt=scheduler.now), WriteCommitted)
+
+    async def run() -> None:
+        scheduler.spawn(GW, read(), name="refund-status")
+        if commit is not None:
+            scheduler.spawn("refund-writer", write(commit), name="refund-write")
+        await scheduler.run()
+
+    asyncio.run(run())
+    (answer,) = answers
+    assert [effect.effect_id for effect in answer.effects] == (["RF-0001"] if visible else [])
+    if commit is not None:
+        assert commit <= answer.as_of_vt <= commit + 20
+    else:
+        assert wait <= answer.as_of_vt <= wait + 50

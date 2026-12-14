@@ -37,10 +37,9 @@ from enum import StrEnum
 
 from pydantic import JsonValue
 
-from fivefold.domain.api import ApiName
+from fivefold.domain.api import AnyOperation, ApiName
 from fivefold.domain.authority import POLICY_ACTOR, Decision
 from fivefold.domain.contracts import Contract, ContractParams
-from fivefold.domain.rules import Operation
 from fivefold.domain.scenario import Scenario, scenario_digest
 
 GATEWAY = "gateway"
@@ -49,10 +48,18 @@ REPORT_SINK = "report_sink"
 AGENT_PREFIX = "agent-"
 """Agent workers are named `agent-1`, `agent-2` and so on."""
 
-WRITE_APIS = frozenset({str(ApiName.SUBMIT_PURCHASE_ORDER), str(ApiName.RESERVE_INVENTORY)})
+WRITE_APIS = frozenset(
+    {str(ApiName.SUBMIT_PURCHASE_ORDER), str(ApiName.RESERVE_INVENTORY), str(ApiName.SUBMIT_REFUND)}
+)
 """The simulator calls that write. Each one's name is also its operation."""
 
-STATUS_APIS = frozenset({str(ApiName.GET_ORDER_STATUS), str(ApiName.GET_RESERVATION_STATUS)})
+STATUS_APIS = frozenset(
+    {
+        str(ApiName.GET_ORDER_STATUS),
+        str(ApiName.GET_RESERVATION_STATUS),
+        str(ApiName.GET_REFUND_STATUS),
+    }
+)
 """The simulator's status lookups (C1)."""
 
 POSSIBLY_SENT_POINT = "gw.dispatch.after_record"
@@ -162,7 +169,7 @@ class Effect:
 
     effect_id: str
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     args: Mapping[str, object]
     approval_id: str
     basis: Mapping[str, int]
@@ -189,7 +196,7 @@ class Approval:
 
     approval_id: str
     intent_id: str
-    operation: Operation
+    operation: AnyOperation
     scope: Mapping[str, object]
     requested_seq: int
     requested_vt: int

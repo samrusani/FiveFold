@@ -23,9 +23,21 @@ const ARG_FIELDS = [
   "quantity",
   "unit_price_minor",
   "cost_center",
+  "order_id",
+  "payment_id",
+  "amount_minor",
   "approval_id",
   "action_id",
   "wait_ms",
+];
+
+const REFUND_FIELDS = [
+  "intent_id",
+  "order_id",
+  "payment_id",
+  "amount_minor",
+  "currency",
+  "approval_id",
 ];
 
 function isObject(value: Json | undefined): value is { [key: string]: Json } {
@@ -92,7 +104,7 @@ export function describeMessage(message: Message): Described {
   const kind = message.kind === "notification" ? " notification" : "";
   return {
     title: `${route} · ${api}${kind}${copy}`,
-    detail: [fields(argumentsOf(message), ARG_FIELDS), fate(message)].filter(Boolean).join("; "),
+    detail: [fields(argumentsOf(message), api === "submit_refund" ? REFUND_FIELDS : ARG_FIELDS), fate(message)].filter(Boolean).join("; "),
     tone,
   };
 }
@@ -173,7 +185,7 @@ export function describeLedger(entry: LedgerEntry): Described {
     const e = entry.effect;
     return {
       title: `${e.effect_id} committed for ${e.intent_id}`,
-      detail: [fields(e.args, ARG_FIELDS), `approval ${e.approval_id}`].join("; "),
+      detail: [fields(e.args, e.operation === "submit_refund" ? REFUND_FIELDS : ARG_FIELDS), `approval ${e.approval_id}`].join("; "),
       tone: "plain",
     };
   }

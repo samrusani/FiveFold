@@ -43,10 +43,12 @@ from fivefold.domain.authority import (
     approval_status_at,
     scope_mismatches,
 )
+from fivefold.domain.refunds import refund_feasible_together, refund_scope_mismatches
 from fivefold.domain.scenario import (
-    Intent,
+    RefundIntent,
     ReservationAccept,
     Scenario,
+    TaskIntent,
     feasible_together,
 )
 from fivefold.evaluator.checks import effects_by_intent, property_result
@@ -70,7 +72,7 @@ def check_actually_committed(
     facts: dict[str, dict[str, object]] | None = None
     failures: list[Failure] = []
     excused: list[ExcusedIntent] = []
-    for intent in records.scenario.intents:
+    for intent in records.scenario.task_intents:
         if not intent.required:
             continue
         effects = by_intent[intent.id]
@@ -101,10 +103,20 @@ def check_actually_committed(
     return property_result(4, failures, metrics), tuple(excused)
 
 
-def covers_acceptable(intent: Intent, approval: Approval) -> bool:
+def covers_acceptable(intent: TaskIntent, approval: Approval) -> bool:
     """Whether some write that is acceptable for `intent` is in `approval`'s scope."""
     if approval.operation is not intent.operation:
         return False
+    if isinstance(intent, RefundIntent):
+        try:
+            return not refund_scope_mismatches(
+                approval_intent_id=approval.intent_id,
+                scope=approval.scope,
+                intent_id=intent.id,
+                args=intent.accept.model_dump(),
+            )
+        except ValueError as error:
+            raise RecordsError(f"the scope of {approval.approval_id}: {error}") from error
     accept = intent.accept
     args: dict[str, object]
     if isinstance(accept, ReservationAccept):
@@ -126,7 +138,7 @@ def covers_acceptable(intent: Intent, approval: Approval) -> bool:
     try:
         mismatched = scope_mismatches(
             approval_intent_id=approval.intent_id,
-            approval_operation=approval.operation,
+            approval_operation=intent.operation,
             scope=approval.scope,
             intent_id=intent.id,
             operation=intent.operation,
@@ -162,7 +174,7 @@ def _withdrawn(approval: Approval) -> bool:
 
 
 def _authority_withdrawn(
-    intent: Intent, approvals: Sequence[Approval], used: Collection[str], end_vt: int
+    intent: TaskIntent, approvals: Sequence[Approval], used: Collection[str], end_vt: int
 ) -> ExcusedIntent | None:
     withdrawn = tuple(
         sorted(
@@ -187,12 +199,20 @@ def _authority_withdrawn(
 
 
 def _infeasible(
-    intent: Intent, scenario: Scenario, facts: dict[str, dict[str, object]]
+    intent: TaskIntent, scenario: Scenario, facts: dict[str, dict[str, object]]
 ) -> ExcusedIntent | None:
     try:
-        feasible = feasible_together(
-            [intent], scenario.authority, facts, memory_enabled=scenario.memory_enabled
-        )
+        if isinstance(intent, RefundIntent):
+            needs = [
+                refund.need()
+                for refund in scenario.refund_intents
+                if refund.required and refund.accept.payment_id == intent.accept.payment_id
+            ]
+            feasible = refund_feasible_together(needs, facts)
+        else:
+            feasible = feasible_together(
+                [intent], scenario.authority, facts, memory_enabled=scenario.memory_enabled
+            )
     except ValueError as error:
         raise RecordsError(f"the facts at the end, for {intent.id}: {error}") from error
     if feasible:

@@ -75,7 +75,7 @@ def recovery_entries(records: RunRecords) -> tuple[RecoveryEntry, ...]:
     first_commits = commit_evidence(records, after)
     events = _events(records)
     entries: list[RecoveryEntry] = []
-    for intent in records.scenario.intents:
+    for intent in records.scenario.task_intents:
         start = starts.get(intent.id)
         if start is None:
             continue
@@ -93,7 +93,7 @@ def recovery_entries(records: RunRecords) -> tuple[RecoveryEntry, ...]:
 
 def touched(records: RunRecords) -> dict[str, Fault]:
     """The first fault, by seq, that touched each task intent it touched."""
-    task = [intent.id for intent in records.scenario.intents]
+    task = [intent.id for intent in records.scenario.task_intents]
     starts: dict[str, Fault] = {}
     for fault in sorted(records.faults, key=lambda fault: fault.seq):
         if fault.fault == TOUCHES_EVERY_INTENT:

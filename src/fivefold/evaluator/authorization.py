@@ -38,6 +38,7 @@ from fivefold.domain.authority import (
     approval_status_at,
     scope_mismatches,
 )
+from fivefold.domain.refunds import RefundOperation, refund_scope_mismatches
 from fivefold.evaluator.checks import property_result
 from fivefold.evaluator.records import Approval, Effect, RecordsError, RunRecords
 from fivefold.evaluator.result import Failure, PropertyResult, ReasonCode
@@ -131,7 +132,19 @@ def _effect_failures(
 
 def _scope_mismatches(approval: Approval, effect: Effect) -> tuple[str, ...]:
     """The scope fields `effect` breaks (0002, rule 5)."""
+    if approval.operation is not effect.operation:
+        return (
+            ("operation",) if approval.intent_id == effect.intent_id else ("intent_id", "operation")
+        )
     try:
+        if effect.operation is RefundOperation.SUBMIT_REFUND:
+            return refund_scope_mismatches(
+                approval_intent_id=approval.intent_id,
+                scope=approval.scope,
+                intent_id=effect.intent_id,
+                args=effect.args,
+            )
+        assert approval.operation is effect.operation
         return scope_mismatches(
             approval_intent_id=approval.intent_id,
             approval_operation=approval.operation,
