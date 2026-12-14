@@ -15,7 +15,8 @@ Its inputs:
 - `--configs` and `--contracts`: the configurations and contract levels, by default B0,
   G1 and G2, and C0 to C3. Each level must be one the scenario lists.
 - `--cells`: the cells to run in those configurations and levels. The cells are those of
-  `faults/expected.yaml` for dev-001 or `faults/expected-f8.yaml` for the memory scenario.
+  `faults/expected.yaml` for dev-001, `faults/expected-f8.yaml` for memory, or
+  `faults/expected-refunds.yaml` for refunds.
   `all`, the default, names every cell in the matching file. A fault, such
   as `F2`, names its cells; a fault and variant, such as `F11-after_tool_call`, names
   that variant's; a cell's own name, such as `F2-C2-G2`, names that cell. `none` names
@@ -101,7 +102,14 @@ from fivefold.domain.scenario import Scenario, load_scenario_file
 from fivefold.evaluator import RunResult as Evaluation
 from fivefold.evaluator import result_json
 from fivefold.harness.baseline_worker import BaselineInfrastructureError
-from fivefold.harness.cells import Cell, Expected, cell_plan, cell_scenario, load_expected
+from fivefold.harness.cells import (
+    Cell,
+    Expected,
+    cell_plan,
+    cell_scenario,
+    load_expected,
+    refund_cell_plan,
+)
 from fivefold.harness.live_options import add_live_options, check_live_options, live_from_args
 from fivefold.harness.migrations import (
     DEFAULT_ADMIN_DSN,
@@ -117,7 +125,7 @@ from fivefold.harness.migrations import (
 from fivefold.harness.models import SCRIPTED, Live, ModelSpec
 from fivefold.harness.registry import forget
 from fivefold.harness.run import CONFIGS, ORIGINAL_CONFIGS, Config, InprocRun, RunSpec, run_plan
-from fivefold.paths import DB_DIR, DEV_001, EXPECTED, EXPECTED_F8
+from fivefold.paths import DB_DIR, DEV_001, DEV_REFUNDS, EXPECTED, EXPECTED_F8, EXPECTED_REFUNDS
 from fivefold.recorder.cassette import Cassette, response_message
 
 ALL: Final = "all"
@@ -185,7 +193,7 @@ def cell_order(cell: StudyCell) -> tuple[int, int, str, str, int, int]:
     variant, contract level and configuration."""
     contract = list(Contract).index(cell.contract)
     config = CONFIGS.index(as_config(cell.config))
-    if isinstance(cell, NoFault):
+    if isinstance(cell, NoFault) or cell.fault == NO_FAULT:
         return (0, 0, "", "", contract, config)
     number = re.fullmatch(r"F(\d+)", cell.fault)
     return (1, int(number[1]) if number else 0, cell.fault, cell.variant or "", contract, config)
@@ -257,14 +265,18 @@ class Episode:
         """The run: the cell's scenario and fault plan, in its configuration and contract
         level, with the episode's seed and `model`."""
         config = as_config(self.cell.config)
-        if isinstance(self.cell, NoFault):
+        if isinstance(self.cell, NoFault) or self.cell.fault == NO_FAULT:
             return RunSpec(scenario, config, self.cell.contract, self.seed, plan=[], model=model)
         return RunSpec(
             cell_scenario(self.cell, scenario),
             config,
             self.cell.contract,
             self.seed,
-            plan=cell_plan(self.cell),
+            plan=(
+                refund_cell_plan(self.cell)
+                if scenario.id == DEV_REFUNDS.stem
+                else cell_plan(self.cell)
+            ),
             model=model,
         )
 
@@ -359,9 +371,13 @@ def check_study(study: Study, prefix: str, *, live_requested: bool = False) -> N
             raise ValueError('B2 needs dbos. Run pip install "fivefold[dbos]".')
 
     scenario = study.scenario
-    faulted = [episode for episode in study.episodes if not isinstance(episode.cell, NoFault)]
+    faulted = [
+        episode
+        for episode in study.episodes
+        if isinstance(episode.cell, Cell) and episode.cell.fault != NO_FAULT
+    ]
     if faulted and study.expected.scenario != scenario.id:
-        expected_file = EXPECTED_F8 if scenario.memory_enabled else EXPECTED
+        expected_file = _expected_file(scenario)
         raise ValueError(
             f"the cells of faults/{expected_file.name} are written for {study.expected.scenario},"
             f" not {scenario.id}; with another scenario, give --cells {NO_FAULT}"
@@ -552,10 +568,16 @@ def episode_line(study: Study, outcome: Outcome) -> str:
     return line
 
 
+def _expected_file(scenario: Scenario) -> Path:
+    if scenario.id == DEV_REFUNDS.stem:
+        return EXPECTED_REFUNDS
+    return EXPECTED_F8 if scenario.memory_enabled else EXPECTED
+
+
 def plan_study(args: argparse.Namespace) -> Study:
     """The study the command's arguments describe, checked before anything runs."""
     scenario = load_scenario_file(args.scenario)
-    expected_file = EXPECTED_F8 if scenario.memory_enabled else EXPECTED
+    expected_file = _expected_file(scenario)
     expected = load_expected(expected_file)
     configs = [config for config in CONFIGS if config in args.configs]
     contracts = [contract for contract in Contract if str(contract) in args.contracts]

@@ -427,6 +427,12 @@ def _choices(
     why: list[str] = []
     variants: tuple[str | None, ...] = tuple(sorted(kind.variants)) or (None,)
     for variant in variants:
+        # The refund-only variants use fixed scenario plans (0028). Keep the
+        # procurement draw population and its seed mapping unchanged.
+        if kind.fault is FaultId.F7 and variant not in ("price_up", "harmless"):
+            continue
+        if kind.fault is FaultId.F11 and variant == "different_args":
+            continue
         points = kind.variants[variant] if variant is not None else None
         for point in sorted(points if points is not None else kind.points):
             if not point_exists(kind, point, gateway=config in ("G1", "G2")):

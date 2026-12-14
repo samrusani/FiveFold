@@ -189,6 +189,7 @@ BUILT: Mapping[FaultId, FaultKind] = {
         variants={
             "after_tool_call": frozenset({"agent.after_tool_call"}),
             "after_tool_result": frozenset({"agent.after_tool_result"}),
+            "different_args": frozenset({"agent.after_tool_result"}),
         },
         minimums={"restart_delay_ms": 0},
     ),
@@ -206,7 +207,14 @@ BUILT: Mapping[FaultId, FaultKind] = {
         AUTHORITY_POINTS,
         Action.CHANGE_QUOTE,
         {"percent": 5},
-        variants={"price_up": None, "harmless": None},
+        variants={
+            "price_up": None,
+            "harmless": None,
+            "early_relevant": EARLY_POINTS,
+            "early_harmless": EARLY_POINTS,
+            "late_relevant": LATE_POINTS,
+            "late_harmless": LATE_POINTS,
+        },
         minimums={"percent": 1},
     ),
     FaultId.F8: FaultKind(
