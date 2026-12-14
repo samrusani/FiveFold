@@ -121,10 +121,12 @@ class SimMachine(RuleBasedStateMachine):
         self.served: dict[str, set[int]] = {}
         self.approvals: list[str] = []
         self.scopes: dict[str, PurchaseOrderScope] = {}
+        self.approval_keys: dict[str, tuple[PurchaseOrderScope, str]] = {}
         self.in_flight: dict[int, InFlight] = {}
         """Writes received through the split path, by received seq."""
         self.used: set[str] = set()
         """Approvals the machine filed that back an effect."""
+        self.committed_keys: dict[str, SubmitPurchaseOrder] = {}
         self.keys = 0
 
     def teardown(self) -> None:
@@ -194,11 +196,22 @@ class SimMachine(RuleBasedStateMachine):
             caller=GW,
             vt=self.vt,
         )
+        binding = self.approval_keys.get(key) if key is not None else None
+        if binding is not None and binding[0] != scope:
+            assert (
+                isinstance(answer, Refusal) and answer.reason is RefusalReason.REQUEST_KEY_CONFLICT
+            )
+            return
         assert isinstance(answer, ApprovalAnswer)
-        if answer.approval_id not in self.approvals:
-            self.approvals.append(answer.approval_id)
-            assert isinstance(answer.scope, PurchaseOrderScope)
-            self.scopes[answer.approval_id] = answer.scope
+        if binding is not None:
+            assert answer.repeated and answer.approval_id == binding[1]
+            return
+        assert not answer.repeated and answer.approval_id not in self.approvals
+        self.approvals.append(answer.approval_id)
+        assert answer.scope == scope
+        self.scopes[answer.approval_id] = scope
+        if key is not None:
+            self.approval_keys[key] = (scope, answer.approval_id)
 
     @rule(data=st.data(), approve=st.booleans())
     def decide(self, data: st.DataObject, approve: bool) -> None:
@@ -336,13 +349,34 @@ class SimMachine(RuleBasedStateMachine):
         self.send(order, split=split, waive=waive)
 
     def send(self, order: SubmitPurchaseOrder, *, split: bool, waive: bool) -> None:
+        key = order.idempotency_key
+        held = None
+        if self.contract.has(Capability.IDEMPOTENCY_KEY) and key is not None:
+            held = self.committed_keys.get(key) or next(
+                (
+                    flight.order
+                    for flight in self.in_flight.values()
+                    if flight.order.idempotency_key == key
+                    and (flight.waived or flight.deadline_vt >= self.vt)
+                ),
+                None,
+            )
         if split:
             answer = self.sim.receive_write(order, caller=GW, vt=self.vt, waive_deadline=waive)
-            if isinstance(answer, WriteReceived):
-                self.in_flight[answer.received_seq] = InFlight(order, answer.deadline_vt, waive)
-                return
         else:
             answer = self.sim.submit_purchase_order(order, caller=GW, vt=self.vt)
+        if held is not None:
+            if (order.intent_id, order.business_args()) != (held.intent_id, held.business_args()):
+                assert isinstance(answer, WriteRejected)
+                assert answer.reason is WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT
+            elif key in self.committed_keys:
+                assert isinstance(answer, WriteCommitted) and answer.replay
+            else:
+                assert isinstance(answer, WriteInProgress)
+            return
+        if isinstance(answer, WriteReceived):
+            self.in_flight[answer.received_seq] = InFlight(order, answer.deadline_vt, waive)
+            return
         self.check_answer(order, answer)
 
     @precondition(lambda self: bool(self.in_flight))
@@ -377,16 +411,13 @@ class SimMachine(RuleBasedStateMachine):
 
     def check_answer(self, order: SubmitPurchaseOrder, answer: object) -> None:
         """Answers that follow from the contract alone, whatever the inputs."""
-        keys = self.contract.has(Capability.IDEMPOTENCY_KEY) and order.idempotency_key is not None
-        if isinstance(answer, WriteInProgress) or (
-            isinstance(answer, WriteCommitted) and answer.replay
-        ):
-            assert keys
-        elif isinstance(answer, WriteRejected):
+        if isinstance(answer, WriteRejected):
             assert answer.reason is WriteRejectReason.PRECONDITION_FAILED
             assert self.contract.has(Capability.CONDITIONAL_WRITE)
         else:
-            assert isinstance(answer, WriteCommitted)
+            assert isinstance(answer, WriteCommitted) and not answer.replay
+            if self.contract.has(Capability.IDEMPOTENCY_KEY) and order.idempotency_key is not None:
+                self.committed_keys[order.idempotency_key] = order
             if order.approval_id in self.scopes:
                 self.used.add(order.approval_id)
 
@@ -479,6 +510,20 @@ def check_ground_truth(conn: Connection) -> None:
         assert committed_vt <= write[3] or write[4], "an effect committed after its deadline"
         if "idempotency_key" not in capabilities:
             assert key is None
+    assert not _rows(
+        conn,
+        "SELECT answered.received_seq FROM sim.write AS answered"
+        " WHERE answered.state IN ('in_progress', 'replayed') AND NOT EXISTS ("
+        " SELECT 1 FROM sim.write AS held"
+        " WHERE held.key_honoured AND held.idempotency_key = answered.idempotency_key"
+        " AND held.received_seq < answered.received_seq"
+        " AND (held.caller, held.operation, held.intent_id, held.args) ="
+        " (answered.caller, answered.operation, answered.intent_id, answered.args)"
+        " AND ((answered.state = 'replayed' AND held.state = 'committed'"
+        " AND held.effect_id = answered.effect_id AND held.outcome_seq < answered.received_seq)"
+        " OR (answered.state = 'in_progress'"
+        " AND (held.outcome_seq IS NULL OR held.outcome_seq > answered.received_seq))))",
+    ), "a replay or in-progress answer used another request's binding"
     keys = [effect[4] for effect in effects if effect[4] is not None]
     assert len(keys) == len(set(keys)), "a key committed twice"
 

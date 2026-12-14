@@ -7,7 +7,7 @@ export FIVEFOLD_ADMIN_DSN FIVEFOLD_TEMPORAL_CLI
 
 .DEFAULT_GOAL := help
 .PHONY: help setup temporal-setup check-temporal tla-setup check-tla tla-tables tla-ci tla-nightly fmt lint typecheck test test-fast test-pg check db-up db-down db-reset demo \
-	viewer-build viewer viewer-e2e preflight-crewai clean
+	viewer-build viewer viewer-e2e preflight-openai-agents preflight-google-adk preflight-crewai clean
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -85,6 +85,14 @@ preflight-crewai: ## Run the CrewAI driver's zero-cost preflight through the scr
 	$(UV) sync --frozen --project experiments/external-agents/crewai
 	$(UV) run --frozen pytest experiments/external-agents/crewai/tests -m pg -s -q
 
+preflight-openai-agents: ## Run the OpenAI Agents SDK driver through every preflight cell (needs PostgreSQL; no model, no cost)
+	cd experiments/external-agents/openai-agents && $(UV) run --frozen pytest -s
+
 clean: ## Remove caches
 	rm -rf .mypy_cache .ruff_cache .pytest_cache .hypothesis
 	find src tests -name __pycache__ -type d -prune -exec rm -rf {} +
+
+preflight-google-adk: ## Run the Google ADK driver's zero-cost preflight (needs PostgreSQL; record 0027)
+	cd experiments/external-agents/proxy && $(UV) sync --frozen
+	cd experiments/external-agents/google-adk && $(UV) sync --frozen
+	$(UV) run --frozen pytest experiments/external-agents/google-adk/preflight -m pg

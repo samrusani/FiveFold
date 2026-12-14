@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On 29 Nov 2026, record 0030 binds each held simulator write key to its request at C2 and C3. Approval keys stay bound to the original request at every level. A conflict gives the gateway an unknown outcome and the evaluator no evidence about the earlier request. [Record 0030](docs/adr/0030-key-binding.md)
+
 ## 0.2.1 (27 Nov 2026)
 
 A patch release with fixes from the v0.2.0 audit. Runs require Python 3.12 and PostgreSQL 16.

@@ -62,6 +62,8 @@ class World:
     lose_requests: int = 0
     unreachable_checks: int = 0
     stale: bool = False
+    future_lookups: int = 0
+    """How many status answers claim to be accurate to a time that has not come."""
 
     async def facts(self, keys: Sequence[str]) -> Mapping[str, FactNow]:
         await self.scheduler.sleep(2 * HOP)
@@ -114,7 +116,11 @@ class World:
         """An honest status answer: every committed effect, accurate to now (L is 0)."""
         await self.scheduler.sleep(2 * HOP)
         effects = tuple(self.ledger.values())
-        return ProbeAnswer(answered=True, effect_ids=effects, as_of_vt=self.scheduler.now)
+        as_of_vt = self.scheduler.now
+        if self.future_lookups:
+            self.future_lookups -= 1
+            as_of_vt += 10_000
+        return ProbeAnswer(answered=True, effect_ids=effects, as_of_vt=as_of_vt)
 
 
 class Fresh:
@@ -267,6 +273,20 @@ def test_c1_probes_and_finds_the_effect_whose_answer_was_lost() -> None:
     assert view.action.state is S.CONFIRMED and run.reasons(action_id)[-1] == "status_found"
     assert view.action.effect_id == "PO-0001"
     assert len(view.attempts) == 1, "C1 never retries"
+
+
+def test_a_status_answer_ahead_of_now_counts_as_no_answer() -> None:
+    """The store refuses an answer accurate to a later time than now, which ended the
+    action's driver and left it unsettled. The dispatcher now notes the probe as
+    unanswered and asks again."""
+    run = Run(Contract.C1)
+    run.world.lose_answers = 1
+    run.world.future_lookups = 1
+    action_id = run.go()
+    view = run.store.view(action_id)
+    assert view.action.state is S.CONFIRMED and view.action.effect_id == "PO-0001"
+    (note,) = [e for e in view.events if e.reason is Note.PROBE]
+    assert note.details["answered"] is False and note.details["as_of_vt"] is None
 
 
 def test_c1_settles_a_lost_request_as_failed_only_after_the_settle_time() -> None:

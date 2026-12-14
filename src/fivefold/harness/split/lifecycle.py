@@ -31,7 +31,8 @@ time, `2 x (D + max_hop_latency) + L` (0009), and stops the gateway, then the si
 which records the stop time. Last, it drops every message whose fate no service logged:
 nothing delivered it. A request is dropped as `receiver_down`, an answer as
 `caller_timed_out`: its caller stopped waiting before it arrived. A stopped service
-answers a repeated drain with HTTP 200, so a retry can finish interrupted cleanup.
+answers a repeated drain with HTTP 200, so a retry can finish interrupted cleanup; it then
+skips the drain window, which the first `end` already waited.
 
 `score_run` scores the stopped run with the evaluator, which works on any run's database.
 
@@ -299,12 +300,17 @@ async def end_run(
         raise ValueError(f"run {run.run_id} is {run.config}: give the gateway's address")
     secret = run.secret(HARNESS)
     async with httpx.AsyncClient(timeout=CONTROL_TIMEOUT_S, trust_env=False) as client:
+        drained = []
         if gateway_url is not None and run.has_gateway:
-            await _control(client, gateway_url, "drain", secret)
-        await _control(client, simulator_url, "drain", secret)
+            drained.append(await _control(client, gateway_url, "drain", secret))
+        drained.append(await _control(client, simulator_url, "drain", secret))
         # The drain window passes in wall time: in the split topology the run's virtual
-        # time follows the host's clock (0009).
-        await HostScheduler(HostClock(HostClock.host_ms())).sleep(drain_window_ms(run.scenario()))
+        # time follows the host's clock (0009). A service that has stopped already waited
+        # it in an earlier `end`, so a retry does not wait again.
+        if all(answer.get("status") != "stopped" for answer in drained):
+            await HostScheduler(HostClock(HostClock.host_ms())).sleep(
+                drain_window_ms(run.scenario())
+            )
         if gateway_url is not None and run.has_gateway:
             await _control(client, gateway_url, "stop", secret)
         stopped = await _control(client, simulator_url, "stop", secret)

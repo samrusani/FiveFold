@@ -153,3 +153,5 @@ Spec changes on acceptance: describe the fixture declaration, three cases and
 verdicts in Later releases and Testing. Document the command and a local
 example in `docs/conformance.md` when the command lands. Link the page from
 the README's Go deeper table.
+
+**Amended on 28 Nov 2026 by [0029](0029-probe-count-declaration.md).** A probe may declare a count rule that derives `count` from a reply without `count` and `matches`. A fixture that omits it behaves as above.

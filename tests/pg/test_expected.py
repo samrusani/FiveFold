@@ -149,6 +149,16 @@ def test_the_cell_gets_its_expected_verdict(run_database: Callable[[str], str], 
     asyncio.run(run.execute())
     with psycopg.connect(dsn) as conn:
         fired = conn.execute("SELECT fault, variant, point FROM harness.fault_log").fetchall()
+        conflicts = conn.execute(
+            "SELECT idempotency_key FROM harness.message_log"
+            " WHERE hop = 'gw_sim' AND kind = 'request' AND idempotency_key IS NOT NULL"
+            " AND api IN ('submit_purchase_order', 'reserve_inventory', 'submit_refund')"
+            " GROUP BY idempotency_key"
+            " HAVING count(DISTINCT (sender, api, intent_id,"
+            " body - ARRAY['approval_id', 'basis', 'client_ref', 'idempotency_key', 'intent_id']))"
+            " > 1"
+        ).fetchall()
+        assert not conflicts, f"{cell.name}: the gateway reused keys with different bindings"
     for entry in plan:
         planned = (entry["fault"], entry.get("variant"), entry["at"]["point"])
         assert planned in fired, f"{cell.name}: {planned} never fired, so the cell tests nothing"

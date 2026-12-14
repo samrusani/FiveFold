@@ -115,8 +115,7 @@ class Settlement(StrEnum):
     STATUS_EMPTY = "status_empty"
     """A status answer listing nothing, accurate to at least the send plus S."""
     SAME_KEY_REJECTED = "same_key_rejected"
-    """A rejection, after a key lookup, of a request with the same key, sent at least a hop
-    later; the destination recorded the idempotency_key capability (0026, item 2)."""
+    """A settlement from a matching key lookup at least one hop later (0026, 0030)."""
     ATTESTED = "attested_not_committed"
     """A human attested that nothing committed, at or after the send plus S."""
 
@@ -161,8 +160,8 @@ class IntentKnowledge:
 class _Rejection:
     request: Message
     seq: int
-    looked_up_key: bool
-    """Whether the destination looked up the key before it rejected (not `forbidden`)."""
+    settles_same_key: bool
+    """Whether the rejection provides evidence about the request bound to the key."""
 
 
 @dataclass(frozen=True)
@@ -332,7 +331,15 @@ def _gather(records: RunRecords, t_r: int) -> _Evidence:
                 if request is None:
                     raise RecordsError(f"answer {message.seq} answers no request in the log")
                 evidence.rejections.append(
-                    _Rejection(request, seq, rejected.reason is not WriteRejectReason.FORBIDDEN)
+                    _Rejection(
+                        request,
+                        seq,
+                        rejected.reason
+                        not in {
+                            WriteRejectReason.FORBIDDEN,
+                            WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT,
+                        },
+                    )
                 )
             elif message.api in STATUS_APIS and kind == "status":
                 status = StatusAnswer.model_validate(message.body)
@@ -378,7 +385,7 @@ def _finding(request: SentWrite, evidence: _Evidence, records: RunRecords) -> Re
             found.append((rejection.seq, Settlement.REJECTED))
         elif (
             keyed
-            and rejection.looked_up_key
+            and rejection.settles_same_key
             and request.idempotency_key is not None
             and _field(rejected, "idempotency_key", rejected.idempotency_key)
             == request.idempotency_key

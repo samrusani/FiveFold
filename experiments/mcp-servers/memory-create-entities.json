@@ -1,0 +1,27 @@
+{
+  "version": "1",
+  "transport": {
+    "kind": "stdio",
+    "command": "env",
+    "args": ["MEMORY_FILE_PATH=@STATE_DIR@/memory.jsonl", "node", "@MEMORY_SERVER@/dist/index.js"]
+  },
+  "write": {
+    "name": "create_entities",
+    "arguments": {
+      "entities": [
+        {"name": "{{namespace}}", "entityType": "synthetic", "observations": ["probe"]}
+      ]
+    }
+  },
+  "expected_effect": "entity named by the namespace exists",
+  "probe": {
+    "name": "open_nodes",
+    "arguments": {"names": ["{{namespace}}"]},
+    "count": {"rule": "length", "field": "entities"}
+  },
+  "retry_identity": "none",
+  "supported_cases": ["lost_reply", "duplicate_delivery"],
+  "terminal_replies_settle": true,
+  "caller_wait_ms": 200,
+  "evidence_wait_ms": 10000
+}

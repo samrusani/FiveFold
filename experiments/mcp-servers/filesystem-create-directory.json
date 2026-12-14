@@ -1,0 +1,23 @@
+{
+  "version": "1",
+  "transport": {
+    "kind": "stdio",
+    "command": "node",
+    "args": ["@FILESYSTEM_SERVER@/dist/index.js", "@STATE_DIR@/allowed"]
+  },
+  "write": {
+    "name": "create_directory",
+    "arguments": {"path": "{{namespace}}"}
+  },
+  "expected_effect": "directory named by the namespace exists",
+  "probe": {
+    "name": "list_directory",
+    "arguments": {"path": "."},
+    "count": {"rule": "lines_equal", "field": "content", "text": "[DIR] {{namespace}}"}
+  },
+  "retry_identity": "none",
+  "supported_cases": ["lost_reply", "duplicate_delivery"],
+  "terminal_replies_settle": true,
+  "caller_wait_ms": 200,
+  "evidence_wait_ms": 10000
+}

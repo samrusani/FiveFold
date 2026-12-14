@@ -30,6 +30,7 @@ def display(report: Report) -> str:
             f"  effects initial={evidence.initial_count} before_retry={evidence.count_before_retry}"
             f" settled={evidence.settled_count}, writes={evidence.writes_sent}"
             f", dropped={evidence.replies_dropped}, wait_ms={evidence.caller_wait_ms}"
+            f", count_rule={evidence.count_rule}"
         )
         if evidence.events:
             lines.append(f"  {' > '.join(evidence.events)}")

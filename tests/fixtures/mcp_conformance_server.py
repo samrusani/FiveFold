@@ -62,6 +62,16 @@ def fixture(
             "settled": not unsettled and namespace not in held,
         }
 
+    @server.tool()
+    def read_lines(namespace: str) -> dict[str, object]:
+        """Derived probe: the effects as one line each in a text reply (record 0029)."""
+        return {"content": "\n".join(ledger.get(namespace, []))}
+
+    @server.tool()
+    def read_list(namespace: str) -> dict[str, object]:
+        """Derived probe: the effects as a list in a structured reply (record 0029)."""
+        return {"entities": list(ledger.get(namespace, []))}
+
     if hooks:
 
         @server.tool()

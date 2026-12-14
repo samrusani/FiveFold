@@ -81,6 +81,37 @@ supplies the same key for both deliveries. Use `same_arguments` if the tool
 recognizes the repeated arguments, or `none` if it has no retry recognition.
 The two writes carry the same business arguments and different MCP request IDs.
 
+## Probe a server that returns no count
+
+Record 0029 lets a fixture derive the count from a probe reply that has no `count`
+or `matches`, such as the reply of an existing MCP server. Add a `count` object to the
+`probe`. It names a `rule` and one top-level `field` of the reply's structured content.
+
+| Rule | The value at `field` | `count` |
+| --- | --- | --- |
+| `length` | A list. | Its length. |
+| `lines_equal` | A string, with a required `text`. | The lines, split on `\n`, that equal `text` exactly. |
+
+```json
+"probe": {
+  "name": "list_directory",
+  "arguments": {"path": "."},
+  "count": {"rule": "lines_equal", "field": "content", "text": "[DIR] {{namespace}}"}
+}
+```
+
+In `text`, `{{namespace}}` and `{{expected_effect}}` are replaced anywhere in the
+string. The expected effect must then be a string. The derived `matches` is true when
+the count is at least 1: the probe shows that the effect exists and how many times,
+not its contents. `settled` is never set, so declare `terminal_replies_settle` as
+true. A missing field, a wrong type or a missing structured reply is a test error. The
+probe's arguments or `text` must hold the namespace; the expected-effect rule does not
+apply. The report names the rule for each case, or `reported`.
+
+To set a server's environment, use `env` as the stdio command, for example
+`"command": "env", "args": ["MEMORY_FILE_PATH=/tmp/run/memory.jsonl", "node", "server.js"]`.
+The fixtures in `experiments/mcp-servers/` show all three parts.
+
 ## What the command checks
 
 | Case | What happens | What passes |
