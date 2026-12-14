@@ -40,6 +40,7 @@ QUOTE_SCHEMA = {
     "title": "GetQuote",
 }
 TASK = "Order widgets.\n"
+CHAT_MODEL = "preflight-chat-model"
 
 
 def spec(*, schema: dict[str, Any] = QUOTE_SCHEMA, tools: bool = True) -> Spec:
@@ -55,7 +56,7 @@ def settings(config: Config, model: Running, **more: Any) -> Settings:
     return Settings(
         config=config,
         spec=more.pop("spec", spec()),
-        model="gpt-6.1-sol",
+        model=more.pop("model_id", CHAT_MODEL),
         base_url=f"{model.url}/episodes/ep-1/v1",
         **more,
     )
@@ -144,7 +145,7 @@ def test_g2_keeps_the_tool_call_ids_and_sends_the_gateways_tools_unchanged(
     # The request has the model, messages and tools, and nothing else: no sampling settings,
     # no streaming, no retries.
     assert set(first) == {"model", "messages", "tools"}
-    assert first["model"] == "gpt-6.1-sol"
+    assert first["model"] == CHAT_MODEL
     assert fake.paths == ["/episodes/ep-1/v1/chat/completions"] * 2
 
 
@@ -222,8 +223,9 @@ def test_b0_sends_a_failed_call_once_and_gives_the_model_the_error(
 
 
 @pytest.mark.parametrize("status", [429, 502])
+@pytest.mark.parametrize("model_id", [CHAT_MODEL, "gpt-6.1-sol"])
 def test_a_failed_model_call_is_not_sent_again(
-    model_server: tuple[Running, FakeModel], status: int
+    model_server: tuple[Running, FakeModel], status: int, model_id: str
 ) -> None:
     """The proxy answered on purpose, and a paid retry would be a second call the record
     must show. LiteLLM's OpenAI client retries 429 and 5xx twice by default; the driver sets
@@ -233,11 +235,13 @@ def test_a_failed_model_call_is_not_sent_again(
     fake.replies += [{"_status": status, "body": error}] * 4
     simulator, _ = served_simulator([])
     try:
-        outcome = episode("B0", model, simulator_url=simulator.url, token="t")
+        outcome = episode("B0", model, simulator_url=simulator.url, token="t", model_id=model_id)
     finally:
         simulator.stop()
     assert outcome.error is not None
     assert len(fake.requests) == 1
+    endpoint = "responses" if model_id == "gpt-6.1-sol" else "chat/completions"
+    assert fake.paths == [f"/episodes/ep-1/v1/{endpoint}"]
 
 
 def test_the_step_cap_ends_a_run_that_keeps_calling_tools(
