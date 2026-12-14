@@ -342,7 +342,12 @@ OpenAI Agents SDK, Google ADK and CrewAI checks.
   connection uses a 5 s setup timeout and a read timeout of the
   scenario's longest wait plus dispatch time. ADK adds the system
   message `You are an agent. Your internal name is "procurement_agent".`
-  Its removal has no supported switch.
+  Its removal has no supported switch. GPT-6.1 Sol uses LiteLLM's
+  Responses bridge, with `strict: false` on FiveFold's original
+  declarations. The bridge sends the fixed system message as
+  `instructions` and preserves tool call ids. The local preflight
+  checks the endpoint, full declarations and returned call ids.
+  [OpenAI model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
 - **CrewAI 1.15.45.** The driver keeps three MCP attempts, native backoff,
   and a fresh session per call. It restores FiveFold's schema with
   `strict: false`, verified in the proxy record for all three
