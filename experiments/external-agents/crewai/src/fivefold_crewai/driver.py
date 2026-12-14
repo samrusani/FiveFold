@@ -5,11 +5,10 @@ switch them off are the ones listed in `README.md`. Each is a documented field c
 crewai 1.15.45 (`crewai/agent/core.py`, `crewai/agents/agent_builder/base_agent.py`,
 `crewai/crew.py`, `crewai/task.py`, `crewai/llms/providers/openai/completion.py`):
 
-- `LLM(model=, base_url=, api_key=, custom_openai=True, max_retries=0)`: with
-  `custom_openai=True` and a base URL, `LLM.__new__` builds the native `OpenAICompletion`
-  for any model name (`LLM._resolve_route`); no LiteLLM is installed or used. It calls
-  `/chat/completions`, its default `api="completions"`, without streaming
-  (`stream=False`). `max_retries=0` stops the OpenAI client's own retry of a failed call.
+- `OpenAICompletion(model=, base_url=, api_key=, custom_openai=True, max_retries=0)`: with
+  `custom_openai=True` and a base URL, the native client calls
+  `/responses` for GPT-6.1 Sol and defaults to `/chat/completions` for other models,
+  without streaming (`stream=False`). `max_retries=0` disables OpenAI model-client retries.
 - `Agent(allow_delegation=False, cache=False, memory=False, max_iter=, max_retry_limit=0,
   respect_context_window=False, reasoning=False, planning=False, inject_date=False,
   verbose=False)`; `Crew(memory=False, planning=False, cache=False, tracing=False,
@@ -52,16 +51,24 @@ def run(episode: Episode) -> dict[str, Any]:
     urls = (episode.base_url, episode.gateway_url, episode.simulator_url)
     environment.configure(url for url in urls if url)
     # CrewAI is imported after the environment is set: telemetry reads it at import.
-    from crewai import LLM, Agent, Crew, Task
+    from crewai import Agent, Crew, Task
 
     from fivefold_crewai import baseline, gateway
+    from fivefold_crewai.model import FiveFoldCompletion
     from fivefold_crewai.scenario import load
 
     scenario = load(episode.scenario)
     llm_options: dict[str, Any] = {}
     if episode.reasoning_effort is not None:
         llm_options["reasoning_effort"] = episode.reasoning_effort
-    llm = LLM(
+    specs = baseline.load_specs()
+    llm = FiveFoldCompletion(
+        api="responses" if episode.model == "gpt-6.1-sol" else "completions",
+        tool_specs={
+            spec["name"]: spec
+            for spec in specs
+            if (spec["group"] == "gateway") == (episode.config != "B0")
+        },
         model=episode.model,
         base_url=episode.base_url,
         api_key=episode.api_key,
@@ -96,6 +103,7 @@ def run(episode: Episode) -> dict[str, Any]:
             episode.token,
             scenario,
             status=episode.contract == "C1",
+            specs=specs,
         )
     else:
         if episode.gateway_url is None:

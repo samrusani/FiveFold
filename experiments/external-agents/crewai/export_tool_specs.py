@@ -1,4 +1,4 @@
-"""Write `tool_specs.json`: B0's tools, from FiveFold's own request models.
+"""Write `tool_specs.json`: B0 and gateway tools, from FiveFold's own request models.
 
 The driver's environment cannot hold the `fivefold` package: CrewAI 1.15.45 needs
 pydantic below 2.13 and FiveFold needs 2.14.3 or later. So this script runs in the core
@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from fivefold.agents.tools import BASELINE_TOOLS, MEMORY_TOOL, STATUS_TOOLS
+from fivefold.gateway.tools import MEMORY_TOOL as GATEWAY_MEMORY_TOOL
+from fivefold.gateway.tools import TOOLS as GATEWAY_TOOLS
 
 PATH = Path(__file__).resolve().parent / "tool_specs.json"
 
@@ -25,7 +27,7 @@ PATH = Path(__file__).resolve().parent / "tool_specs.json"
 def specs() -> dict[str, Any]:
     groups = (("base", BASELINE_TOOLS), ("status", STATUS_TOOLS), ("memory", (MEMORY_TOOL,)))
     return {
-        "source": "fivefold.agents.tools: BASELINE_TOOLS, STATUS_TOOLS, MEMORY_TOOL",
+        "source": "fivefold.agents.tools and fivefold.gateway.tools",
         "tools": [
             {
                 "name": spec.name,
@@ -35,6 +37,15 @@ def specs() -> dict[str, Any]:
             }
             for group, tools in groups
             for spec in tools
+        ]
+        + [
+            {
+                "name": spec.name,
+                "group": "gateway",
+                "description": spec.description,
+                "input_schema": spec.input_schema(),
+            }
+            for spec in (*GATEWAY_TOOLS, GATEWAY_MEMORY_TOOL)
         ],
     }
 

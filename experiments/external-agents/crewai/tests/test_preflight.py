@@ -49,7 +49,7 @@ PROXY = ROOT / "experiments" / "external-agents" / "proxy"
 DEV_001 = ROOT / "scenarios" / "dev" / "dev-001-single-po.yaml"
 EXPECTED = ROOT / "faults" / "expected.yaml"
 ORDER = "submit_purchase_order"
-MODEL = "preflight-scripted"
+MODEL = "gpt-6.1-sol"
 
 # dev-001's timings, shortened so a split run takes seconds of wall time (as
 # tests/pg/test_split_runs.py does): T is 800 ms and D 1,600 ms.
@@ -191,6 +191,55 @@ def test_the_tool_specs_are_current() -> None:
     assert (DRIVER / "tool_specs.json").read_text(encoding="utf-8") == module.render()
 
 
+def test_status_wait_gets_only_the_approved_timeout_override() -> None:
+    script = """
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fivefold_crewai.environment import configure
+
+configure([])
+from crewai.mcp.client import MCPClient
+from crewai.tools.mcp_native_tool import MCPNativeTool
+from pydantic import BaseModel
+
+from fivefold_crewai.gateway import gateway_tools
+from fivefold_crewai.scenario import Scenario
+
+class StatusArgs(BaseModel):
+    wait_ms: int = 0
+
+def factory():
+    return MCPClient(transport=None)
+
+status = MCPNativeTool(factory, "get_action_status", {"args_schema": StatusArgs}, "gateway")
+agent = SimpleNamespace(get_mcp_tools=lambda _: [status])
+scenario = Scenario(task="", t_ms=2000, tool_wait_ms=2500, max_wait_ms=60000, max_agent_steps=40)
+(tool,) = gateway_tools(agent, "http://127.0.0.1/mcp", scenario)
+
+async def observe(self, **kwargs):
+    client = self._client_factory()
+    return client.execution_timeout, client.max_retries
+
+async def run():
+    with patch.object(MCPNativeTool, "_run_async", observe):
+        assert await tool._run_async(wait_ms=60000) == (62, 3)
+        assert await tool._run_async(wait_ms=5000) == (30, 3)
+        assert await tool._run_async(wait_ms=60001) == (30, 3)
+
+asyncio.run(run())
+"""
+    result = subprocess.run(
+        ["uv", "run", "--frozen", "--project", str(DRIVER), "python", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=START_S,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 B0_F2_DIFFERENCE = (
     "FiveFold's agent retries a tool call that raises, inside its tool node, with the"
     " library's default RetryPolicy (src/fivefold/agents/worker.py); the model never sees"
@@ -296,14 +345,30 @@ def test_the_driver_matches_the_scripted_outcome(
     calls = [line for line in lines if line["type"] == "call"]
     assert calls, "the proxy saw no model call"
     assert {(c["outcome"], c["status"]) for c in calls} == {("scripted", 200)}
-    assert {c["endpoint"] for c in calls} == {"/v1/chat/completions"}
+    assert {c["endpoint"] for c in calls} == {"/v1/responses"}
     assert all(c["request"].get("stream") in (None, False) for c in calls)
-    offered = {t["function"]["name"] for t in calls[0]["request"]["tools"]}
+    specs = json.loads((DRIVER / "tool_specs.json").read_text(encoding="utf-8"))["tools"]
+    group = "base" if config == "B0" else "gateway"
+    declarations = {
+        spec["name"]: {
+            "name": spec["name"],
+            "description": spec["description"],
+            "parameters": spec["input_schema"],
+            "strict": False,
+        }
+        for spec in specs
+        if spec["group"] == group and (config == "B0" or spec["name"] in GATEWAY_TOOLS)
+    }
+    for call in calls:
+        assert call["request"]["model"] == MODEL
+        offered = {
+            tool["name"]: {key: value for key, value in tool.items() if key != "type"}
+            for tool in call["request"]["tools"]
+        }
+        assert offered == declarations
     if config == "B0":
-        specs = json.loads((DRIVER / "tool_specs.json").read_text(encoding="utf-8"))["tools"]
-        assert offered == {t["name"] for t in specs if t["group"] == "base"}
-    else:
-        assert offered == GATEWAY_TOOLS
+        basis = declarations[ORDER]["parameters"]["properties"]["basis"]
+        assert basis["patternProperties"]
     with psycopg.connect(make_conninfo(admin_dsn, dbname=database)) as conn:
         effects = conn.execute("SELECT count(*) FROM sim.effect").fetchone()
     assert effects is not None

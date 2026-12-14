@@ -1,70 +1,60 @@
-"""G1 and G2: the gateway's tools over CrewAI's own streamable HTTP MCP connection.
-
-`Agent.get_mcp_tools([MCPServerHTTP(url=...)])` lists the gateway's tools and wraps each
-in a `MCPNativeTool`. That wrapper has two defaults the fixed-model comparison must not
-inherit, and one that renames:
-
-- It names the tool `<server>_<tool>`, where the server part comes from the URL, so
-  `submit_purchase_order` would reach the model as `mcp_127_0_0_1_8000_mcp_submit_...`.
-  The scripted backend and FiveFold's records use the gateway's names, so each tool takes
-  its own name back (`original_tool_name`).
-- Its client retries a failed or timed-out call up to 3 times (`MCP_MAX_RETRIES`), each
-  attempt waiting 30 s (`MCP_TOOL_EXECUTION_TIMEOUT`). The driver gives each call one
-  attempt, and a wait of the tool's own length: the gateway's write wait plus T for a
-  write, `max_wait_ms` plus T for a tool with `wait_ms`, T for the rest (0005, 0008).
-
-Each call opens a fresh MCP session, as CrewAI does (`MCPNativeTool._run_async`).
-
-Checked in crewai 1.15.45: `crewai.mcp.config.MCPServerHTTP(url, headers, streamable)`;
-`crewai.agent.Agent.get_mcp_tools` (`agent/core.py`); `crewai.tools.mcp_native_tool.
-MCPNativeTool` (its `original_tool_name` property and the private `_client_factory` it
-calls to get a client); `crewai.mcp.client.MCPClient(transport, execution_timeout=,
-max_retries=)`; `crewai.mcp.transports.http.HTTPTransport(url, headers, streamable)`.
-"""
+"""Use CrewAI native MCP tools and allow the scenario's full wait on status tools."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from typing import Any
 
 from crewai import Agent
-from crewai.mcp.client import MCPClient
+from crewai.mcp.client import MCP_TOOL_EXECUTION_TIMEOUT
 from crewai.mcp.config import MCPServerHTTP
-from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools import BaseTool
 from crewai.tools.mcp_native_tool import MCPNativeTool
+from pydantic import PrivateAttr
 
 from fivefold_crewai.scenario import Scenario
 
-WRITES = frozenset({"submit_purchase_order", "reserve_inventory"})
 
+class _WaitableStatus(MCPNativeTool):
+    _scenario: Scenario = PrivateAttr()
 
-def timeout_s(tool: MCPNativeTool, scenario: Scenario) -> int:
-    """How long one call of `tool` may take, in whole seconds, rounded up."""
-    name = tool.original_tool_name
-    if name in WRITES:
-        ms = scenario.tool_wait_ms + scenario.t_ms
-    elif tool.args_schema is not None and "wait_ms" in tool.args_schema.model_fields:
-        ms = scenario.max_wait_ms + scenario.t_ms
-    else:
-        ms = scenario.t_ms
-    return math.ceil(ms / 1000)
+    async def _run_async(self, **kwargs: Any) -> Any:
+        wait_ms = kwargs.get("wait_ms", 0)
+        if type(wait_ms) is not int or not 0 < wait_ms <= self._scenario.max_wait_ms:
+            return await super()._run_async(**kwargs)
+        seconds = math.ceil((wait_ms + self._scenario.t_ms) / 1000)
+        if seconds <= MCP_TOOL_EXECUTION_TIMEOUT:
+            return await super()._run_async(**kwargs)
 
+        def client_for_status() -> Any:
+            client = self._client_factory()
+            client.execution_timeout = seconds
+            return client
 
-def _factory(url: str, seconds: int) -> Callable[[], MCPClient]:
-    def make() -> MCPClient:
-        transport = HTTPTransport(url=url, streamable=True)
-        return MCPClient(transport=transport, execution_timeout=seconds, max_retries=1)
-
-    return make
+        # The copy gives only this invocation a longer deadline. CrewAI still opens
+        # and closes the session and chooses which failures to retry.
+        tool = self.model_copy()
+        tool._client_factory = client_for_status
+        return await MCPNativeTool._run_async(tool, **kwargs)
 
 
 def gateway_tools(agent: Agent, url: str, scenario: Scenario) -> list[BaseTool]:
-    """The gateway's tools, under the gateway's names, each with one attempt per call."""
-    tools = agent.get_mcp_tools([MCPServerHTTP(url=url, streamable=True)])
-    for tool in tools:
+    """Restore tool names and extend only status calls that outlast the native limit."""
+    discovered = agent.get_mcp_tools([MCPServerHTTP(url=url, streamable=True)])
+    tools: list[BaseTool] = []
+    for tool in discovered:
         if not isinstance(tool, MCPNativeTool):
             raise TypeError(f"expected a native MCP tool, got {type(tool).__name__}")
+        if tool.args_schema is not None and "wait_ms" in tool.args_schema.model_fields:
+            status = _WaitableStatus(
+                client_factory=tool._client_factory,
+                tool_name=tool.original_tool_name,
+                tool_schema={"args_schema": tool.args_schema, "description": tool.description},
+                server_name=tool.server_name,
+                server_reference=tool.server_reference,
+            )
+            status._scenario = scenario
+            tool = status
         tool.name = tool.original_tool_name
-        tool._client_factory = _factory(url, timeout_s(tool, scenario))
+        tools.append(tool)
     return tools
