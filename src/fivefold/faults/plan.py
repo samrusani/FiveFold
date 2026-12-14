@@ -127,13 +127,14 @@ class PlannedFault(BaseModel):
                 continue
             if not isinstance(value, int) or value < least:
                 raise ValueError(f"{self.fault} parameter {name} must be at least {least}")
+        variants = kind.plan_variants
         if self.variant is None and kind.variant_required:
-            raise ValueError(f"{self.fault} needs a variant: {sorted(kind.variants)}")
+            raise ValueError(f"{self.fault} needs a variant: {sorted(variants)}")
         if self.variant is not None:
-            if self.variant not in kind.variants:
-                allowed = sorted(kind.variants) or "none"
+            if self.variant not in variants:
+                allowed = sorted(variants) or "none"
                 raise ValueError(f"{self.fault} has no variant {self.variant!r}: {allowed}")
-            points = kind.variants[self.variant]
+            points = variants[self.variant]
             if points is not None and self.at.point not in points:
                 raise ValueError(
                     f"{self.fault} {self.variant} fires at {sorted(points)}, not {self.at.point}"
@@ -427,12 +428,6 @@ def _choices(
     why: list[str] = []
     variants: tuple[str | None, ...] = tuple(sorted(kind.variants)) or (None,)
     for variant in variants:
-        # The refund-only variants use fixed scenario plans (0028). Keep the
-        # procurement draw population and its seed mapping unchanged.
-        if kind.fault is FaultId.F7 and variant not in ("price_up", "harmless"):
-            continue
-        if kind.fault is FaultId.F11 and variant == "different_args":
-            continue
         points = kind.variants[variant] if variant is not None else None
         for point in sorted(points if points is not None else kind.points):
             if not point_exists(kind, point, gateway=config in ("G1", "G2")):

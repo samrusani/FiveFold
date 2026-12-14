@@ -205,7 +205,8 @@ def _check(fired: Fired, point: str) -> None:
     shape answers its variant does not describe (0013).
     """
     planned = fired.planned
-    points = None if planned.variant is None else planned.kind.variants.get(planned.variant)
+    variants = planned.kind.plan_variants
+    points = None if planned.variant is None else variants.get(planned.variant)
     if planned.kind.action not in ACTIONS[point] or (points is not None and point not in points):
         name = " ".join(part for part in (str(fired.fault), planned.variant) if part)
         raise SimulatorPointError(f"{name} cannot act at {point}")
