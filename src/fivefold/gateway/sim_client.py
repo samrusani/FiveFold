@@ -252,6 +252,8 @@ class SimClient:
             return Answer(AnswerClass.COMMITTED, Reason.COMMITTED, answer.effect_id)
         if isinstance(answer, WriteInProgress):
             return Answer(AnswerClass.IN_PROGRESS, Reason.IN_PROGRESS)
+        if answer.reason is WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT:
+            return Answer(AnswerClass.UNKNOWN, Reason.SERVER_ERROR)
         if answer.reason is WriteRejectReason.PRECONDITION_FAILED:
             return Answer(AnswerClass.REJECTED, Reason.PRECONDITION_FAILED)
         return Answer(AnswerClass.REJECTED, Reason.DESTINATION_REJECTED)

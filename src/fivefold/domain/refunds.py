@@ -25,7 +25,14 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from fivefold.domain.authority import PolicyDecision
-from fivefold.domain.rules import ID_BODY, FactValue, RuleCheck, RuleKind
+from fivefold.domain.rules import (
+    ID_BODY,
+    BasisFailure,
+    FactHistory,
+    FactValue,
+    RuleCheck,
+    RuleKind,
+)
 
 
 class RefundOperation(StrEnum):
@@ -175,6 +182,85 @@ def check_refund_rule(
         holds=_integer(current, "remaining_minor") >= _integer(args, "amount_minor"),
         changed_fields=changed,
     )
+
+
+def refund_consequence_key(args: Mapping[str, object]) -> str:
+    """The fact a committed refund changes: the payment's refundable balance (0028)."""
+    return refund_balance_key(_text(args, "payment_id"))
+
+
+def balance_covers(args: Mapping[str, object], current: FactValue) -> bool:
+    """Whether the balance fact `current` covers the refund's amount."""
+    return _integer(current, "remaining_minor") >= _integer(args, "amount_minor")
+
+
+def refund_consequence(args: Mapping[str, object], current: FactValue) -> dict[str, object]:
+    """The balance after a committed refund: the amount leaves `remaining_minor` (0028).
+
+    No check happens here. The destination refuses a refund the balance cannot cover before
+    it calls this, at every contract level.
+    """
+    value = dict(current)
+    value["remaining_minor"] = _integer(current, "remaining_minor") - _integer(args, "amount_minor")
+    return value
+
+
+@dataclass(frozen=True)
+class RefundDependencyCheck:
+    """The result of checking one dependency of a refund. `failure` is None when it passes."""
+
+    dependency: RefundDependency
+    failure: BasisFailure | None
+    cited_version: int | None
+    current_version: int | None
+    changed_fields: tuple[str, ...]
+
+    @property
+    def passed(self) -> bool:
+        """Whether the dependency passes every check."""
+        return self.failure is None
+
+
+def check_refund_basis(
+    args: Mapping[str, object],
+    basis: Mapping[str, int],
+    history: FactHistory,
+    *,
+    exact_only: bool = False,
+) -> tuple[RefundDependencyCheck, ...]:
+    """Check a refund's basis against its dependencies (0028), as `rules.check_basis` does.
+
+    Per dependency, in order: the basis declares it, the cited version was served before the
+    write reached the simulator, and the rule holds between the cited version and the fact
+    just before commit. With `exact_only`, the sufficient rule is skipped.
+    """
+    results: list[RefundDependencyCheck] = []
+    failure: BasisFailure | None
+    for dependency in refund_dependencies(args):
+        if exact_only and dependency.kind is RuleKind.SUFFICIENT:
+            continue
+        current = history.current(dependency.key)
+        current_version = None if current is None else current[0]
+        version = basis.get(dependency.key)
+        if version is None:
+            failure = BasisFailure.UNDECLARED_INPUT
+            results.append(RefundDependencyCheck(dependency, failure, None, current_version, ()))
+            continue
+        if not history.was_served(dependency.key, version):
+            failure = BasisFailure.UNOBSERVED_INPUT
+            results.append(RefundDependencyCheck(dependency, failure, version, current_version, ()))
+            continue
+        cited = history.value_at(dependency.key, version)
+        if cited is None or current is None:
+            raise ValueError(f"{dependency.key} version {version} was served but is not on record")
+        check = check_refund_rule(dependency, args, cited=cited, current=current[1])
+        failure = None if check.holds else BasisFailure.STALE_INPUT
+        results.append(
+            RefundDependencyCheck(
+                dependency, failure, version, current_version, check.changed_fields
+            )
+        )
+    return tuple(results)
 
 
 # Authority -----------------------------------------------------------------------------

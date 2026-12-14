@@ -691,6 +691,17 @@ def test_a_committed_answer_that_does_not_fit_its_action_is_not_a_commit(
     assert (answer.answer_class, answer.reason, answer.effect_id) == classified
 
 
+def test_the_gateway_treats_a_write_key_conflict_as_unknown() -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    body = {"answer": "rejected", "reason": "idempotency_key_conflict"}
+    answer = asyncio.run(SimClient(_Answers(body), timeout_ms=800).send(action, attempt, "APR-1"))
+    assert (answer.answer_class, answer.reason, answer.effect_id) == (
+        AnswerClass.UNKNOWN,
+        Reason.SERVER_ERROR,
+        None,
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "answered", "effects"),
     [

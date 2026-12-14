@@ -1,0 +1,53 @@
+[project]
+name = "fivefold-driver-google-adk"
+version = "0.1.0"
+description = "Google ADK driver for the external evaluation (record 0027, Part 1)."
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = [
+    # The one SDK requirement. The `mcp` extra brings the MCP client that McpToolset needs.
+    "google-adk[mcp]==2.15.1",
+    # ADK's LiteLlm adapter imports litellm, which ADK declares only in its `extensions` and
+    # `all` extras (litellm>=1.84,<1.106.3). Those extras pull in dozens of unrelated
+    # packages, so the lock pins litellm itself, at the top of ADK's declared range.
+    "litellm==1.106.2",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff==0.17.5",
+    "types-pyyaml>=6.0.12",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fivefold_adk_driver"]
+
+# Same lint rules as the core package (0007). The driver reads no clock and no randomness.
+[tool.ruff]
+extend = "../../../pyproject.toml"
+src = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["TID251"]
+"preflight/**" = ["TID251"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
+markers = [
+    "pg: needs a PostgreSQL 16 server; set FIVEFOLD_ADMIN_DSN (the preflight, run by `make preflight-google-adk`)",
+]
