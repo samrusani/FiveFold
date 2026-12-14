@@ -303,6 +303,15 @@ class InprocRun:
         )
         gateway = spec.config in GATEWAY_CONFIGS
         self._tool_names = GATEWAY_TOOL_NAMES if gateway else BASELINE_TOOL_NAMES
+        if spec.scenario.refund_intents:
+            self._tool_names |= {
+                "get_sales_order",
+                "get_payment",
+                "get_refund_balance",
+                "submit_refund",
+            }
+            if not gateway:
+                self._tool_names |= {"get_refund_status"}
         if spec.scenario.memory_enabled:
             self._tool_names |= {"get_memory"}
         self._closing: list[Any] = []
@@ -467,7 +476,7 @@ class InprocRun:
                 points=self._simulator_points(),
             ),
         )
-        intents = {intent.id: str(intent.operation) for intent in scenario.intents}
+        intents = {intent.id: str(intent.operation) for intent in scenario.task_intents}
         self._intents = intents
         self.sink = ReportSink(self.scheduler, self.log, intents)
         if not gateway:
@@ -566,6 +575,7 @@ class InprocRun:
             intents=intents,
             timing=ToolTiming(tool_wait_ms=params.tool_wait_ms, max_wait_ms=params.max_wait_ms),
             memory_enabled=scenario.memory_enabled,
+            refunds_enabled=bool(scenario.refund_intents),
         )
         self.dispatcher.start()
 
@@ -705,6 +715,7 @@ class InprocRun:
                 worker=worker,
                 status=self.spec.contract.has(Capability.STATUS),
                 memory_enabled=scenario.memory_enabled,
+                refunds_enabled=bool(scenario.refund_intents),
             )
             graph = build_graph(
                 model,
@@ -888,7 +899,7 @@ class InprocRun:
             memory_options = {"memory_enabled": True} if scenario.memory_enabled else {}
             return ScriptedModel(
                 lambda: scripted_policy(
-                    scenario.intents,
+                    scenario.task_intents,
                     mode=mode,
                     rank=rank,
                     max_wait_ms=scenario.params.max_wait_ms,

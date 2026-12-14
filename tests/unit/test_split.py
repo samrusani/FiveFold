@@ -7,6 +7,7 @@ import json
 import re
 import stat
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 from unittest.mock import AsyncMock, Mock
@@ -39,7 +40,7 @@ from fivefold.gateway.records import (
     CheckRecord,
     WriteCall,
 )
-from fivefold.gateway.sim_client import MismatchedApproval, SimClient
+from fivefold.gateway.sim_client import MismatchedApproval, SimClient, read_request
 from fivefold.gateway.state_machine import (
     ActionState,
     AnswerClass,
@@ -639,9 +640,71 @@ class _Answers:
 
     def __init__(self, body: dict[str, Any]) -> None:
         self.body = body
+        self.calls: list[dict[str, Any]] = []
 
-    async def call(self, **_request: Any) -> Reply:
+    async def call(self, **request: Any) -> Reply:
+        self.calls.append(request)
         return Reply(self.body)
+
+
+def test_the_gateway_simulator_client_routes_refund_writes_and_status() -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    args: dict[str, str | int] = {
+        "order_id": "ORD-1",
+        "payment_id": "PAY-1",
+        "amount_minor": 4500,
+        "currency": "USD",
+    }
+    basis = {"order/ORD-1": 1, "payment/PAY-1": 1, "refund_balance/PAY-1": 1}
+    refund = replace(
+        action, intent_id="REFUND-1", operation="submit_refund", args=args, basis=basis
+    )
+    commit = {
+        "answer": "committed",
+        "effect_id": "RF-0001",
+        "replay": False,
+        "intent_id": "REFUND-1",
+        "operation": "submit_refund",
+        "args": args,
+        "committed_vt": 5,
+    }
+    status = {
+        "answer": "status",
+        "intent_id": "REFUND-1",
+        "operation": "submit_refund",
+        "effects": [{"effect_id": "RF-0001", "args": args}],
+        "as_of_vt": 8,
+    }
+    submitted = _Answers(commit)
+    answer = asyncio.run(SimClient(submitted, timeout_ms=800).send(refund, attempt, "APR-1"))
+    assert (answer.answer_class, answer.effect_id) == (AnswerClass.COMMITTED, "RF-0001")
+    assert submitted.calls[0]["api"] == "submit_refund"
+    assert submitted.calls[0]["body"] == {
+        **args,
+        "intent_id": "REFUND-1",
+        "approval_id": "APR-1",
+        "basis": basis,
+        "idempotency_key": "A-0001",
+        "client_ref": "A-0001/1",
+    }
+    looked_up = _Answers(status)
+    probe = asyncio.run(
+        SimClient(looked_up, timeout_ms=800).lookup(replace(refund, contract=Contract.C1))
+    )
+    assert (probe.answered, probe.effect_ids, probe.as_of_vt) == (True, ("RF-0001",), 8)
+    assert looked_up.calls[0]["api"] == "get_refund_status"
+
+
+@pytest.mark.parametrize(
+    ("key", "api"),
+    [
+        ("order/ORD-1", "get_sales_order"),
+        ("payment/PAY-1", "get_payment"),
+        ("refund_balance/PAY-1", "get_refund_balance"),
+    ],
+)
+def test_the_gateway_has_a_read_request_for_each_refund_fact(key: str, api: str) -> None:
+    assert read_request(key).api == api
 
 
 def _committed(**changes: Any) -> dict[str, Any]:
