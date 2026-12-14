@@ -42,6 +42,7 @@ from fivefold.domain.api import (
     GetRefundStatus,
     GetReservationStatus,
     ReserveInventory,
+    StatusAnswer,
     SubmitPurchaseOrder,
     SubmitRefund,
     WaitLimit,
@@ -164,6 +165,13 @@ def endpoint(
                 isinstance(answer, ApprovalAnswer)
                 and answer.status is ApprovalStatus.PENDING
                 and scheduler.now < deadline
+            ):
+                await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
+                answer = method(parsed, caller=caller, vt=scheduler.now)
+        if isinstance(parsed, GetRefundStatus) and parsed.wait_ms > 0:
+            deadline = scheduler.now + parsed.wait_ms
+            while (
+                isinstance(answer, StatusAnswer) and not answer.effects and scheduler.now < deadline
             ):
                 await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
                 answer = method(parsed, caller=caller, vt=scheduler.now)

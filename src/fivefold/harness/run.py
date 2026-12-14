@@ -303,6 +303,15 @@ class InprocRun:
         )
         gateway = spec.config in GATEWAY_CONFIGS
         self._tool_names = GATEWAY_TOOL_NAMES if gateway else BASELINE_TOOL_NAMES
+        if spec.scenario.refund_intents:
+            self._tool_names |= {
+                "get_sales_order",
+                "get_payment",
+                "get_refund_balance",
+                "submit_refund",
+            }
+            if not gateway:
+                self._tool_names |= {"get_refund_status"}
         if spec.scenario.memory_enabled:
             self._tool_names |= {"get_memory"}
         self._closing: list[Any] = []
@@ -566,6 +575,7 @@ class InprocRun:
             intents=intents,
             timing=ToolTiming(tool_wait_ms=params.tool_wait_ms, max_wait_ms=params.max_wait_ms),
             memory_enabled=scenario.memory_enabled,
+            refunds_enabled=bool(scenario.refund_intents),
         )
         self.dispatcher.start()
 

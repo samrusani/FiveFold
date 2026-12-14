@@ -649,7 +649,12 @@ class _Answers:
 
 def test_the_gateway_simulator_client_routes_refund_writes_and_status() -> None:
     action, attempt = _dispatched_order(sent_vt=0)
-    args = {"order_id": "ORD-1", "payment_id": "PAY-1", "amount_minor": 4500, "currency": "USD"}
+    args: dict[str, str | int] = {
+        "order_id": "ORD-1",
+        "payment_id": "PAY-1",
+        "amount_minor": 4500,
+        "currency": "USD",
+    }
     basis = {"order/ORD-1": 1, "payment/PAY-1": 1, "refund_balance/PAY-1": 1}
     refund = replace(
         action, intent_id="REFUND-1", operation="submit_refund", args=args, basis=basis

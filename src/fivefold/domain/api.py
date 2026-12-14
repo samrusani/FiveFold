@@ -608,10 +608,11 @@ class GetOrderStatus(ApiModel):
 
 
 class GetRefundStatus(ApiModel):
-    """Which refunds exist for an intent (0005, status; 0028). C1 only."""
+    """Which refunds exist for an intent, with an optional wait (0005, 0028). C1 only."""
 
     api: ClassVar[ApiName] = ApiName.GET_REFUND_STATUS
     intent_id: Id
+    wait_ms: WaitMs = 0
 
 
 class GetReservationStatus(ApiModel):
