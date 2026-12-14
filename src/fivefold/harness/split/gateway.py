@@ -665,7 +665,7 @@ class GatewayService:
     def _start(self, opened: OpenRun) -> _Serving:
         scenario, scheduler = opened.scenario, opened.scheduler
         params = scenario.params
-        intents = {intent.id: str(intent.operation) for intent in scenario.intents}
+        intents = {intent.id: str(intent.operation) for intent in scenario.task_intents}
         settings = GatewaySettings(
             approval_wait_ms=scenario.authority.approval_wait_ms,
             params=params.contract_params(),
@@ -713,6 +713,7 @@ class GatewayService:
             task_id=scenario.task_id,
             intents=intents,
             timing=ToolTiming(tool_wait_ms=params.tool_wait_ms, max_wait_ms=params.max_wait_ms),
+            refunds_enabled=bool(scenario.refund_intents),
         )
         dispatcher.start()
         attestations = Attestations()

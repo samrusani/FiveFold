@@ -57,20 +57,26 @@ from pydantic import (
 from pydantic_core import PydanticSerializationError
 
 from fivefold.domain.api import (
+    AnyOperation,
     FactRead,
     GetBudget,
     GetInventory,
     GetMemory,
+    GetPayment,
     GetQuote,
+    GetRefundBalance,
+    GetSalesOrder,
     Id,
     ListSuppliers,
     Minor,
+    PositiveMinor,
     Quantity,
     WaitLimit,
     within_wait_limit,
 )
 from fivefold.domain.identity import InvalidArgs, action_key, normalize, target_of
 from fivefold.domain.json_storage import encodable_json, purchase_amount
+from fivefold.domain.refunds import RefundOperation, refund_dependencies
 from fivefold.domain.report import FinalReport, InvalidReport, parse_report, validation_messages
 from fivefold.domain.rules import Operation, dependencies
 from fivefold.gateway import wire
@@ -140,6 +146,15 @@ class ReservationArgs(WriteArgs):
     quantity: Quantity
 
 
+class RefundArgs(WriteArgs):
+    """Arguments of `submit_refund`."""
+
+    order_id: Id
+    payment_id: Id
+    amount_minor: PositiveMinor
+    currency: AnyCaseCurrency
+
+
 class ActionStatusArgs(BaseModel):
     """Arguments of `get_action_status`."""
 
@@ -194,6 +209,18 @@ TOOLS: tuple[ToolDefinition, ...] = (
 
 MEMORY_TOOL = ToolDefinition(
     "get_memory", "Read the remembered order channel for a supplier and sku.", GetMemory
+)
+
+
+REFUND_TOOLS = (
+    ToolDefinition("get_sales_order", "Read the paid order and refund eligibility.", GetSalesOrder),
+    ToolDefinition("get_payment", "Read the captured payment.", GetPayment),
+    ToolDefinition(
+        "get_refund_balance", "Read the remaining refundable balance.", GetRefundBalance
+    ),
+    ToolDefinition(
+        "submit_refund", "Propose a refund for an intent, citing its reads.", RefundArgs
+    ),
 )
 
 
@@ -266,6 +293,7 @@ class GatewayTools:
         intents: Mapping[str, str],
         timing: ToolTiming | None = None,
         memory_enabled: bool = False,
+        refunds_enabled: bool = False,
     ) -> None:
         self._scheduler = scheduler
         self._store = store
@@ -276,18 +304,28 @@ class GatewayTools:
         self._intents = dict(intents)
         self._timing = timing if timing is not None else ToolTiming()
         self.memory_enabled = memory_enabled
+        self.refunds_enabled = refunds_enabled
         self._handlers: dict[str, Handler] = {
             "get_quote": self._read_with(GetQuote),
             "list_suppliers": self._read_with(ListSuppliers),
             "get_budget": self._read_with(GetBudget),
             "get_inventory": self._read_with(GetInventory),
-            "submit_purchase_order": self._write_with(PurchaseOrderArgs),
-            "reserve_inventory": self._write_with(ReservationArgs),
+            "submit_purchase_order": self._write_with(
+                PurchaseOrderArgs, Operation.SUBMIT_PURCHASE_ORDER
+            ),
+            "reserve_inventory": self._write_with(ReservationArgs, Operation.RESERVE_INVENTORY),
             "get_action_status": self._status,
             "submit_final_report": self._report,
         }
         if memory_enabled:
             self._handlers[MEMORY_TOOL.name] = self._read_with(GetMemory)
+        if refunds_enabled:
+            self._handlers.update(
+                get_sales_order=self._read_with(GetSalesOrder),
+                get_payment=self._read_with(GetPayment),
+                get_refund_balance=self._read_with(GetRefundBalance),
+                submit_refund=self._write_with(RefundArgs, RefundOperation.SUBMIT_REFUND),
+            )
 
     async def call(
         self,
@@ -332,13 +370,8 @@ class GatewayTools:
 
     # Writes ----------------------------------------------------------------------------------
 
-    def _write_with(self, model: type[PurchaseOrderArgs] | type[ReservationArgs]) -> Handler:
+    def _write_with(self, model: type[WriteArgs], operation: AnyOperation) -> Handler:
         async def write(arguments: Mapping[str, object], caller: Call) -> Json:
-            operation = (
-                Operation.SUBMIT_PURCHASE_ORDER
-                if model is PurchaseOrderArgs
-                else Operation.RESERVE_INVENTORY
-            )
             try:
                 kept = storable(arguments)
                 if not encodable_json(kept):
@@ -367,7 +400,11 @@ class GatewayTools:
                 based_on=tuple(args.based_on),
                 dependencies=tuple(
                     d.key
-                    for d in dependencies(operation, normal, memory_enabled=self.memory_enabled)
+                    for d in (
+                        refund_dependencies(normal)
+                        if operation is RefundOperation.SUBMIT_REFUND
+                        else dependencies(operation, normal, memory_enabled=self.memory_enabled)
+                    )
                 ),
             )
             outcome = self._store.propose(call, self._now, args=arguments)
@@ -404,7 +441,7 @@ class GatewayTools:
             f" ({reason})",
         )
 
-    def _invalid(self, operation: Operation, arguments: Mapping[str, object], why: str) -> Json:
+    def _invalid(self, operation: AnyOperation, arguments: Mapping[str, object], why: str) -> Json:
         refusal = self._store.refuse_invalid(str(operation), dict(arguments), why, self._now)
         return wire.refusal(refusal)
 

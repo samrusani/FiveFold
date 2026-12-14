@@ -13,6 +13,22 @@ group("plain words for events", () => {
     );
   });
 
+  it("shows the order, payment, amount and currency of a refund", () => {
+    const source = b0Ledger.effects[0]!;
+    expect(describeLedger({
+      kind: "effect",
+      vt: source.committed_vt,
+      seq: source.commit_seq,
+      effect: {
+        ...source,
+        effect_id: "RF-0001",
+        intent_id: "REFUND-1",
+        operation: "submit_refund",
+        args: { order_id: "ORD-1", payment_id: "PAY-1", amount_minor: 4500, currency: "USD" },
+      },
+    }).detail).toBe("order_id ORD-1, payment_id PAY-1, amount_minor 4500, currency USD; approval APR-0001");
+  });
+
   it("shows a dropped answer as dropped, with why", () => {
     const text = describe(b0Timeline[2]!);
     expect(text.title).toBe("simulator → agent-1 · submit_purchase_order answer: committed");

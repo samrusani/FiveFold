@@ -26,17 +26,24 @@ from typing import Any
 import mcp_types as types
 from mcp.server.lowlevel.server import Server
 
-from fivefold.gateway.tools import MEMORY_TOOL, TOOLS, GatewayTools, ToolDefinition, ToolError
+from fivefold.gateway.tools import (
+    MEMORY_TOOL,
+    REFUND_TOOLS,
+    TOOLS,
+    GatewayTools,
+    ToolDefinition,
+    ToolError,
+)
 from fivefold.harness.mcp_link import Link, delivered_seq
 
 SERVER_NAME = "fivefold-gateway"
 
 
-def _tool_list(*, memory_enabled: bool) -> types.ListToolsResult:
+def _tool_list(*, memory_enabled: bool, refunds_enabled: bool = False) -> types.ListToolsResult:
     return types.ListToolsResult(
         tools=[
             types.Tool(name=t.name, description=t.description, input_schema=t.input_schema())
-            for t in _definitions(memory_enabled)
+            for t in _definitions(memory_enabled, refunds_enabled)
         ]
     )
 
@@ -57,7 +64,7 @@ def worker_server(
     """
 
     async def list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
-        return _tool_list(memory_enabled=memory_enabled)
+        return _tool_list(memory_enabled=memory_enabled, refunds_enabled=tools().refunds_enabled)
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         try:
@@ -82,21 +89,27 @@ def worker_server(
         SERVER_NAME,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
-        get_tool_input_schema=lambda name: tool_input_schema(name, memory_enabled=memory_enabled),
+        get_tool_input_schema=lambda name: tool_input_schema(
+            name, memory_enabled=memory_enabled, refunds_enabled=tools().refunds_enabled
+        ),
     )
 
 
-def _definitions(memory_enabled: bool) -> tuple[ToolDefinition, ...]:
-    return (*TOOLS, MEMORY_TOOL) if memory_enabled else TOOLS
+def _definitions(memory_enabled: bool, refunds_enabled: bool) -> tuple[ToolDefinition, ...]:
+    memory = (MEMORY_TOOL,) if memory_enabled else ()
+    refunds = REFUND_TOOLS if refunds_enabled else ()
+    return TOOLS + memory + refunds
 
 
-def tool_input_schema(name: str, *, memory_enabled: bool = False) -> dict[str, object] | None:
+def tool_input_schema(
+    name: str, *, memory_enabled: bool = False, refunds_enabled: bool = False
+) -> dict[str, object] | None:
     """A tool's input schema by name, or None for a name that is no tool.
 
     The SDK checks a 2026-07-28 request's `Mcp-Param-*` headers against it, instead of
     asking the server for its tool list (mcp 2.3.0, `Server(get_tool_input_schema=)`).
     """
-    for tool in _definitions(memory_enabled):
+    for tool in _definitions(memory_enabled, refunds_enabled):
         if tool.name == name:
             return tool.input_schema()
     return None

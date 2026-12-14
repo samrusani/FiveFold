@@ -287,7 +287,7 @@ async def run_remote_agent(agent: RemoteAgent) -> tuple[WorkerEnd, str]:
 
     model = ScriptedModel(
         lambda: scripted_policy(
-            scenario.intents, mode=mode, rank=0, max_wait_ms=params.max_wait_ms
+            scenario.task_intents, mode=mode, rank=0, max_wait_ms=params.max_wait_ms
         ),
         think,
     )
@@ -318,7 +318,12 @@ async def run_remote_agent(agent: RemoteAgent) -> tuple[WorkerEnd, str]:
     ) as client:
         api = HttpApi(scheduler, client, secret=agent.secret)
         tools = baseline_tools(
-            api, scheduler, timeouts, worker=WORKER, status=agent.contract.has(Capability.STATUS)
+            api,
+            scheduler,
+            timeouts,
+            worker=WORKER,
+            status=agent.contract.has(Capability.STATUS),
+            refunds_enabled=bool(scenario.refund_intents),
         )
         graph = build_graph(
             model,
