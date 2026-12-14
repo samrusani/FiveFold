@@ -50,3 +50,11 @@ make preflight-google-adk     # at the repository root: needs PostgreSQL (FIVEFO
 The preflight runs six split runs: B0, G1 and G2 at C2 with no fault, B0 and G2 at C2 with F2, and B0 with F2 and no repeat. The proxy's scripted backend answers every model call. Each verdict and failing-property set must be the scripted agent's in `faults/expected.yaml`; the last run pins the finding above instead.
 
 The Dockerfile has not been built: there is no Docker daemon here.
+
+
+For `gpt-6.1-sol`, the driver selects LiteLLM's `openai/responses/`
+bridge and sends the original function schemas with `strict: false`.
+Other model IDs keep their existing route. The bridge choice is
+verified through the scripted proxy. OpenAI requires Responses for
+GPT-6.1 Sol tool calls ([model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-sol),
+checked 14 Dec 2026).

@@ -167,7 +167,7 @@ async def run_episode(
     apply_quiet_environment()
     from google.adk.agents import LlmAgent
     from google.adk.agents.run_config import RunConfig
-    from google.adk.models.lite_llm import LiteLlm
+    from google.adk.models.lite_llm import LiteLlm, LiteLLMClient
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
     from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
@@ -175,11 +175,23 @@ async def run_episode(
 
     from fivefold_adk_driver.b0 import SimulatorTool
 
+    class _ResponsesClient(LiteLLMClient):
+        async def acompletion(self, model: Any, messages: Any, tools: Any, **kwargs: Any) -> Any:
+            declarations = [
+                {**tool, "function": {**tool["function"], "strict": False}}
+                for tool in (tools or [])
+            ]
+            return await super().acompletion(model, messages, declarations, **kwargs)
+
     extra: dict[str, Any] = {}
     if settings.reasoning_effort is not None:
         extra["reasoning_effort"] = settings.reasoning_effort
+    route = f"openai/{settings.model}"
+    if settings.model == "gpt-6.1-sol":
+        route = f"openai/responses/{settings.model}"
+        extra["llm_client"] = _ResponsesClient()
     model = LiteLlm(
-        model=f"openai/{settings.model}",
+        model=route,
         api_base=settings.base_url,
         api_key=settings.api_key,
         num_retries=0,

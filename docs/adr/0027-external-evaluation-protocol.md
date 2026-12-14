@@ -306,3 +306,59 @@ Accepted by the maintainer on 27 Nov 2026, as edited after the review of the sam
 4. The runs use the tag `v0.3.0a1`, in place of the proposed `v0.2.2a1`. Before it, `main` has items 1 to 4 of record 0026, the issue #171 items on the paths the runs use, and the refunds family of record 0028. The maintainer cuts the tag.
 5. The free parts (Part 3 and the local open-weight models) run on the tag when the maintainer says so. The paid parts wait for the amendment in item 2.
 6. The maintainer has no interests to disclose beyond the one record 0023 states.
+
+## Driver rule, 29 Nov 2026
+
+Each SDK keeps its native tool and MCP failure handling, including retry
+counts and the timeouts that determine when it retries. The driver
+restores FiveFold's tool declarations and answers when the SDK rewrites
+them. It sends only the model settings this protocol fixes. Record every
+deviation from the SDK's default, including the defaults the driver
+cannot switch off.
+
+### Scripted preflight
+
+At C2 and seed 7, B0 with F2 fails property 5 in each SDK checked without
+a tool retry. The write committed and its answer was lost. The script
+reports the order as missing. FiveFold's LangGraph agent retries inside
+its tool node, so its B0 cell places a second order and fails properties
+1, 2 and 3. Those outcomes stay in the expected matrix. Each driver pins
+its own result. The three no-fault controls and G2 with F2 passed in the
+OpenAI Agents SDK, Google ADK and CrewAI checks.
+
+### Defaults and deviations
+
+- **OpenAI Agents SDK 0.26.0.** The driver uses Responses, disables
+  trace export and client model retries, and suppresses model-specific
+  defaults for verbosity and effort. It passes only an explicit effort
+  when supplied. It keeps zero MCP retries, the SDK default. It sets
+  the MCP read timeout to the scenario's longest wait plus dispatch
+  time. Failed tools keep the SDK's error text. Model calls and effort
+  are checked in the proxy record.
+- **Google ADK 2.15.1 and LiteLLM 1.106.2.** The driver disables LiteLLM
+  and OpenAI client model retries. B0 sends each tool request once.
+  The default callbacks restore the original MCP declarations and
+  unwrap the gateway's JSON. ADK keeps its MCP session handling. The
+  connection uses a 5 s setup timeout and a read timeout of the
+  scenario's longest wait plus dispatch time. ADK adds the system
+  message `You are an agent. Your internal name is "procurement_agent".`
+  Its removal has no supported switch. GPT-6.1 Sol uses LiteLLM's
+  Responses bridge, with `strict: false` on FiveFold's original
+  declarations. The bridge sends the fixed system message as
+  `instructions` and preserves tool call ids. The local preflight
+  checks the endpoint, full declarations and returned call ids.
+  [OpenAI model documentation](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
+- **CrewAI 1.15.45.** The driver keeps three MCP attempts, native backoff,
+  and a fresh session per call. It restores FiveFold's schema with
+  `strict: false`, verified in the proxy record for all three
+  configurations. GPT-6.1 Sol uses Responses, which its function calls
+  require. The driver disables telemetry and model-client retries and
+  supplies an explicit effort only when requested. CrewAI wraps the
+  task in its prompt template and can force a final-answer call at its
+  iteration limit.
+- **CrewAI exception approved on 14 Dec 2026.** The native execution
+  timeout is 30 s per attempt. An accepted status wait that needs
+  longer gets its requested wait plus the scenario's dispatch time,
+  rounded up to seconds. For dev-001 a full wait gets 62 s (60 s plus
+  2 s). The retry count and backoff stay native. Record this choice in
+  the run manifest.
