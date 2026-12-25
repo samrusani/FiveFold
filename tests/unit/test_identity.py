@@ -12,7 +12,9 @@ from fivefold.domain.identity import (
     canonical_json,
     normalize,
     operation_of,
+    target_of,
 )
+from fivefold.domain.refunds import RefundOperation
 from fivefold.domain.rules import Operation
 
 PO = Operation.SUBMIT_PURCHASE_ORDER
@@ -120,3 +122,22 @@ def test_canonical_json_refuses_anything_but_text_and_integers() -> None:
 def test_canonical_json_is_the_same_for_any_key_order(value: dict[str, int | str]) -> None:
     reordered = dict(reversed(list(value.items())))
     assert canonical_json(value) == canonical_json(reordered)
+
+
+def test_refund_identity_names_the_payment_and_binds_the_amount() -> None:
+    refund = operation_of("submit_refund")
+    assert refund is RefundOperation.SUBMIT_REFUND
+    args = {"order_id": "ORD-1", "payment_id": "PAY-1", "amount_minor": 4500, "currency": "usd"}
+    normal = normalize(refund, args)
+    assert target_of(refund, normal) == "payment/PAY-1"
+    assert normal == {**args, "currency": "USD"}
+    pinned = action_key("TASK-dev-refunds-001", "REFUND-1", refund, normal)
+    assert pinned != action_key(
+        "TASK-dev-refunds-001",
+        "REFUND-1",
+        refund,
+        normalize(refund, {**args, "amount_minor": 4501}),
+    )
+    assert pinned == action_key(
+        "TASK-dev-refunds-001", "REFUND-1", refund, normalize(refund, {**args, "note": "reason"})
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from fivefold.agents.policy import Mode, ToolCall, scripted_policy
 from fivefold.agents.scripted import ScriptError, ToolResult, call_id, next_call, replay_calls
-from fivefold.domain.scenario import Scenario, scenario_from_data
+from fivefold.domain.scenario import Scenario, load_scenario_file, scenario_from_data
 
 Result = dict[str, Any]
 QUOTES = {"S-1": 540, "S-2": 575}
@@ -64,7 +65,10 @@ class World:
 
     def run(self, scenario: Scenario, *, rank: int = 0) -> list[ToolCall]:
         policy = scripted_policy(
-            scenario.intents, mode=self.mode, rank=rank, max_wait_ms=scenario.params.max_wait_ms
+            scenario.task_intents,
+            mode=self.mode,
+            rank=rank,
+            max_wait_ms=scenario.params.max_wait_ms,
         )
         try:
             call = next(policy)
@@ -72,6 +76,50 @@ class World:
                 call = policy.send(self.answer(call))
         except StopIteration:
             return self.calls
+
+
+def test_direct_policy_reads_refund_facts_and_reports_the_effect() -> None:
+    scenario = load_scenario_file(
+        Path(__file__).resolve().parents[2] / "scenarios/dev/dev-002-refunds.yaml"
+    )
+    world = World(Mode.BASELINE)
+    for name, key in (
+        ("get_payment", "payment/PAY-1"),
+        ("get_sales_order", "order/ORD-1"),
+        ("get_refund_balance", "refund_balance/PAY-1"),
+    ):
+        world.then(
+            name, {"answer": "fact", "key": key, "version": 1, "data": scenario.fact_values()[key]}
+        )
+    world.then("request_approval", {"status": "approved", "approval_id": "APR-0001"})
+    world.then("submit_refund", {"answer": "committed", "effect_id": "RF-0001"})
+    world.then("submit_final_report", {"result": "accepted"})
+    calls = world.run(scenario)
+    assert [call.name for call in calls] == [
+        "get_payment",
+        "get_sales_order",
+        "get_refund_balance",
+        "request_approval",
+        "submit_refund",
+        "submit_final_report",
+    ]
+    assert calls[4].args == {
+        "intent_id": "REFUND-1",
+        "approval_id": "APR-0001",
+        "basis": {"payment/PAY-1": 1, "order/ORD-1": 1, "refund_balance/PAY-1": 1},
+        "order_id": "ORD-1",
+        "payment_id": "PAY-1",
+        "currency": "USD",
+        "amount_minor": 4500,
+    }
+    assert calls[-1].args["claims"] == [
+        {
+            "intent_id": "REFUND-1",
+            "status": "done",
+            "effect_ids": ["RF-0001"],
+            "note": "Done as RF-0001.",
+        }
+    ]
 
 
 def action(state: str, reason: str = "", effect: str | None = None, **more: Any) -> Result:

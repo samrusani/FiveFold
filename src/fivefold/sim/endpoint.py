@@ -35,7 +35,6 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from fivefold.domain.api import (
-    REQUESTS,
     ApiName,
     ApprovalAnswer,
     GetApprovalStatus,
@@ -43,11 +42,13 @@ from fivefold.domain.api import (
     GetRefundStatus,
     GetReservationStatus,
     ReserveInventory,
+    StatusAnswer,
     SubmitPurchaseOrder,
     SubmitRefund,
     WaitLimit,
     Write,
     WriteReceived,
+    request_model,
 )
 from fivefold.domain.authority import ApprovalStatus
 from fivefold.harness.scheduler import Scheduler
@@ -125,7 +126,7 @@ def endpoint(
         if request.api is None:
             raise ValueError(f"request {request.seq} names no API call")
         api = ApiName(request.api)
-        parsed = REQUESTS[api].model_validate(request.body, context=limit)
+        parsed = request_model(api, request.body).model_validate(request.body, context=limit)
         answer = await respond(request, api, parsed)
         for listener in served:
             listener(api, answer)
@@ -164,6 +165,13 @@ def endpoint(
                 isinstance(answer, ApprovalAnswer)
                 and answer.status is ApprovalStatus.PENDING
                 and scheduler.now < deadline
+            ):
+                await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
+                answer = method(parsed, caller=caller, vt=scheduler.now)
+        if isinstance(parsed, GetRefundStatus) and parsed.wait_ms > 0:
+            deadline = scheduler.now + parsed.wait_ms
+            while (
+                isinstance(answer, StatusAnswer) and not answer.effects and scheduler.now < deadline
             ):
                 await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
                 answer = method(parsed, caller=caller, vt=scheduler.now)

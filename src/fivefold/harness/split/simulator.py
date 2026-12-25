@@ -60,13 +60,13 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from fivefold.domain.api import (
-    REQUESTS,
     ApiName,
     Refusal,
     RefusalReason,
     WaitLimit,
     WriteRejected,
     WriteRejectReason,
+    request_model,
 )
 from fivefold.domain.report import validation_messages
 from fivefold.faults.plan import FaultInjector, Fired
@@ -187,7 +187,7 @@ class SimulatorService:
             served=[approver.served],
             points=points,
         )
-        intents = [intent.id for intent in scenario.intents]
+        intents = [intent.id for intent in scenario.task_intents]
         sink = sink_endpoint(ReportSink(scheduler, log, intents))
         hops = Hops(scheduler, log, faults, effect=effect)
         limit = WaitLimit(params.max_wait_ms)
@@ -266,7 +266,7 @@ class SimulatorService:
             except ValueError:
                 return JSONResponse({"error": "unknown_call", "detail": call}, status_code=404)
             try:
-                REQUESTS[api].model_validate(body, context=serving.wait_limit)
+                request_model(api, body).model_validate(body, context=serving.wait_limit)
             except ValidationError as error:
                 return _invalid("; ".join(validation_messages(error)))
         hop: Hop = "gw_sim" if caller == GATEWAY else "agent_sim"

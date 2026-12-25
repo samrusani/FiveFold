@@ -160,3 +160,15 @@ Accepted by the maintainer on 27 Nov 2026, as edited after the review of the sam
 3. The sales-order read is named `get_sales_order`.
 
 The refunds family is built before record 0027's tag, in the six pull requests estimated above. Its expected outcomes go in `faults/expected-refunds.yaml`. Refund runs join record 0027's study only through a dated amendment to that record.
+
+
+**Amended on 14 Dec 2026.** The canonical gateway action target for
+`submit_refund` is `payment/{payment_id}`. The refundable balance is a
+dependency of that action. The action key includes the normalized order,
+payment, amount and currency under record 0001.
+
+Direct C1 `get_refund_status` accepts optional `wait_ms`, default 0. A
+positive wait is bounded by the scenario's `max_wait_ms`. The harness
+polls on the run clock until a matching effect is visible or the wait
+expires. It returns the existing status snapshot and `as_of_vt`. The
+settle and lag rules of record 0005 still govern empty snapshots.
