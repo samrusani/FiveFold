@@ -10,6 +10,7 @@ live runs without the flag, the spend cap or a price included, before it connect
 from __future__ import annotations
 
 import sys
+from argparse import Namespace
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,12 +38,13 @@ from fivefold.harness.study import (
     database_name,
     end_line,
     main,
+    plan_study,
     select_cells,
     study_episodes,
     study_seeds,
 )
 from fivefold.harness.temporal_worker import TemporalInfrastructureError
-from fivefold.paths import DEV_MEMORY_PO
+from fivefold.paths import DEV_MEMORY_PO, DEV_REFUNDS
 
 EXPECTED = load_expected()
 SCENARIO = load_scenario_file(DEV_001)
@@ -513,3 +515,25 @@ def test_the_study_end_line_explains_unknown_spend(tmp_path: Path) -> None:
     assert end_line(study, 1, tmp_path).startswith(
         "The study stopped after 1 of 2 episodes because spend became unknown."
     )
+
+
+def test_the_refund_study_uses_its_own_faults_and_controls() -> None:
+    study = plan_study(
+        Namespace(
+            scenario=DEV_REFUNDS,
+            configs=["G2"],
+            contracts=["C2"],
+            cells=["none", "F2"],
+            seed=None,
+            episodes=1,
+            database_prefix="refund_study",
+            live=None,
+        )
+    )
+    assert study.expected.scenario == "dev-002-refunds"
+    control, lost_reply = study.episodes
+    assert control.name == "none-C2-G2-seed-7"
+    assert lost_reply.name == "F2-C2-G2-seed-7"
+    plan = lost_reply.spec(study.scenario).plan
+    assert isinstance(plan, list)
+    assert plan[0]["at"]["match"] == {"api": "submit_refund", "answer": "committed"}

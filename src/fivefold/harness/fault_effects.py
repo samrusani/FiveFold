@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from fivefold.domain.refunds import order_key
 from fivefold.domain.rules import memory_key, quote_key
 from fivefold.domain.scenario import PurchaseOrderAccept, Scenario
 from fivefold.faults.catalog import Action
@@ -55,7 +56,10 @@ class SimulatorFaults:
         if action is Action.REVOKE:
             self._revoke(fired, context)
         elif action is Action.CHANGE_QUOTE:
-            self._change_quote(fired, context)
+            if isinstance(context.get("order_id"), str):
+                self._change_refund_order(fired, context)
+            else:
+                self._change_quote(fired, context)
         elif action is Action.CHANGE_MEMORY:
             self._change_memory(fired, context)
         else:
@@ -101,6 +105,20 @@ class SimulatorFaults:
             raise FaultEffectError(f"{fired.fault} has no variant {variant!r}")
         self._control.change_fact(key, changes, actor=FAULT_ACTOR, vt=self._scheduler.now)
 
+    def _change_refund_order(self, fired: Fired, context: Mapping[str, object]) -> None:
+        key = order_key(str(context["order_id"]))
+        current = self._control.current_fact(key)
+        if current is None:
+            raise FaultEffectError(f"{fired.fault}: there is no sales order {key}")
+        variant = fired.planned.variant
+        if variant in ("early_relevant", "late_relevant"):
+            changes: dict[str, str | bool] = {"refund_eligible": False}
+        elif variant in ("early_harmless", "late_harmless"):
+            changes = {"note": f"{current.data.get('note', '')} (corrected)"}
+        else:
+            raise FaultEffectError(f"{fired.fault} has no refund variant {variant!r}")
+        self._control.change_fact(key, changes, actor=FAULT_ACTOR, vt=self._scheduler.now)
+
     def has_memory_to_correct(self, target: object) -> bool:
         """Whether a message or dispatch has a memory fact that F8 can correct."""
         context = message_context(target)
@@ -142,12 +160,12 @@ def message_context(body: object) -> dict[str, object]:
         return {}
     context: dict[str, object] = {
         name: body[name]
-        for name in ("intent_id", "approval_id", "supplier_id", "sku")
+        for name in ("intent_id", "approval_id", "supplier_id", "sku", "order_id")
         if name in body
     }
     scope = body.get("scope")
     if isinstance(scope, Mapping):
-        for name in ("supplier_id", "sku"):
+        for name in ("supplier_id", "sku", "order_id"):
             if name in scope:
                 context.setdefault(name, scope[name])
     return context

@@ -298,6 +298,7 @@ class InprocRun:
         self.result = RunResult(spec.run_id)
         self._workers = list(_worker_names(spec.workers))
         self._ranks: dict[str, int] = {}
+        self._refund_revisions: dict[str, str] = {}
         self._agent_workers = spec.workers + sum(
             1 for entry in self._plan if entry.kind.action is Action.START_WORKER
         )
@@ -703,6 +704,7 @@ class InprocRun:
         budget = scenario.budget
         spec = WorkerSpec(worker, scenario.task, budget.max_agent_steps, budget.max_tokens)
         on_call = self._call_log(worker)
+        refund_revision = self._refund_revisions.pop(worker, None)
 
         def on_step(step: int) -> None:
             self._agent_step(worker, step)
@@ -725,6 +727,7 @@ class InprocRun:
                 max_tokens=spec.max_tokens,
                 on_step=on_step,
                 on_call=on_call,
+                refund_revision=refund_revision,
             )
             self.result.ends[worker] = await run_worker(graph, spec, resume=resume)
             return
@@ -745,6 +748,7 @@ class InprocRun:
                 max_tokens=spec.max_tokens,
                 on_step=on_step,
                 on_call=on_call,
+                refund_revision=refund_revision,
             )
             self.result.ends[worker] = await run_worker(graph, spec, resume=resume)
         except asyncio.CancelledError:
@@ -870,6 +874,12 @@ class InprocRun:
             # wire; after a result, the worker must not see it: the transport hands a
             # delivery to its receiver only after the observers ran, and only if the
             # receiver is still up (0006, voided results).
+            if (
+                fired.planned.variant == "different_args"
+                and envelope.api == "submit_refund"
+                and envelope.intent_id is not None
+            ):
+                self._refund_revisions[worker] = envelope.intent_id
             self._kill(worker, delay)
             # A worker that is down reaches no fault point, as the gateway's dispatcher
             # stops at the first crash: a second kill at this event does not fire, and

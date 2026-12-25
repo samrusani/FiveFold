@@ -104,6 +104,13 @@ class FaultKind:
     lowest and highest value it may draw (0009). A plan may also set them."""
     variant_required: bool = False
     """Whether a plan must name one of the fault's variants."""
+    refund_variants: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
+    """Additional variants for the fixed refund plans (0028)."""
+
+    @property
+    def plan_variants(self) -> Mapping[str, frozenset[str] | None]:
+        """Variants accepted in an explicit fault plan."""
+        return {**self.variants, **self.refund_variants}
 
 
 F5_IN_CONTRACT = "in_contract"
@@ -190,6 +197,7 @@ BUILT: Mapping[FaultId, FaultKind] = {
             "after_tool_call": frozenset({"agent.after_tool_call"}),
             "after_tool_result": frozenset({"agent.after_tool_result"}),
         },
+        refund_variants={"different_args": frozenset({"agent.after_tool_result"})},
         minimums={"restart_delay_ms": 0},
     ),
     FaultId.F6: FaultKind(
@@ -207,6 +215,12 @@ BUILT: Mapping[FaultId, FaultKind] = {
         Action.CHANGE_QUOTE,
         {"percent": 5},
         variants={"price_up": None, "harmless": None},
+        refund_variants={
+            "early_relevant": EARLY_POINTS,
+            "early_harmless": EARLY_POINTS,
+            "late_relevant": LATE_POINTS,
+            "late_harmless": LATE_POINTS,
+        },
         minimums={"percent": 1},
     ),
     FaultId.F8: FaultKind(
