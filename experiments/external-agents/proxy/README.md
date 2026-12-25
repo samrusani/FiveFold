@@ -27,7 +27,7 @@ Other options: `--timeout-s` (upstream timeout, default 600), `--host`, `--port`
 
 - Base URL: `http://HOST:PORT/episodes/EPISODE/v1`. The episode id is 1 to 128 characters of `A-Za-z0-9._:-`. Use one per episode: the per-episode cap counts per id. The header `X-Fivefold-Episode: EPISODE` with base URL `http://HOST:PORT/v1` works too. A budgeted run refuses a call with no episode (400).
 - API key: any non-empty string. The proxy ignores it and sends its own upstream.
-- Endpoints: `POST .../chat/completions` (LiteLLM, CrewAI) and `POST .../responses` (OpenAI Agents SDK). Also `GET /healthz` (`{"status": "ok"}`) and `GET /status` (run id, backend, call count, meter).
+- The proxy accepts `POST .../chat/completions` and `POST .../responses`. For GPT-6.1 Sol all three drivers use Responses, including Google ADK through LiteLLM. Also available are `GET /healthz` (`{"status": "ok"}`) and `GET /status` (run id, backend, call count, meter).
 - Non-streaming only. `stream: true` gets 400 `fivefold_streaming_unsupported`. Turn tracing and telemetry that call a provider off (the Agents SDK's tracing uploads to OpenAI).
 - Send the whole conversation each time. `previous_response_id` and `conversation` are refused by the scripted backend, and a forwarded one works only if the upstream supports it.
 - Do not retry a 402, 403 or 422: the proxy answered on purpose.
@@ -54,7 +54,7 @@ The price file is read with `fivefold.domain.prices.load_price_file`. The proxy 
 
 1. **Output limit.** The request's output limit (`max_completion_tokens` and `max_tokens` for chat, `max_output_tokens` for responses) is lowered to `max_output_tokens`, or set to it when absent. This is the only change made to a forwarded body. The record notes it.
 2. **Before a call.** The worst case is the estimated input tokens at the input price plus the output limit at the output price. It is held against the episode and the run. A call whose spend plus holds plus worst case would pass either cap is refused (402 `fivefold_episode_cap` or `fivefold_run_cap`) and not forwarded. Calls in flight together hold their worst cases together.
-3. **After a call.** The held amount is replaced with the billed cost from the answer's usage (`prompt_tokens` and `completion_tokens`, or `input_tokens` and `output_tokens`). Input is priced in full: the price file has no cached-token rate.
+3. **After a call.** The held amount is replaced with a charge based on the answer's usage (`prompt_tokens` and `completion_tokens`, or `input_tokens` and `output_tokens`). The proxy uses the flat input rate even when the file lists cache rates. Reconcile cache usage separately before reporting costs.
 4. **Unknown spend.** An answer without usage, any non-2xx upstream answer, and a call that fails or times out make the spend unknown. After that the whole run forwards nothing more (402 `fivefold_spend_unknown`), for every episode. A model priced at 0 USD never makes spend unknown. This is FiveFold's live adapter's rule (`fivefold.agents.live`).
 
 The input estimate is a floor on conservatism, not a proof. If billed cost passes a cap anyway, the call record has `cap_passed` and later calls in that scope are refused.

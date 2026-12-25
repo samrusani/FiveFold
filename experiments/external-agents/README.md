@@ -6,7 +6,9 @@ Run the zero-cost checks before review.
 
 ```sh
 make preflight-openai-agents preflight-google-adk preflight-crewai
-uv run --project experiments/external-agents/proxy --locked pytest -q
+(cd experiments/external-agents/proxy && uv run --locked pytest -q)
+(cd experiments/external-agents/google-adk && uv run --locked pytest -q tests)
+uv run --locked pytest -q experiments/external-agents/test_runbook.py
 ```
 
 Before collecting data, freeze the split plans, driver image digests, model
@@ -22,9 +24,12 @@ Run `runbook.py manifest` with one `--model PROVIDER:MODEL` per model, one
 Use `--preflight` for a clean untagged checkout and label its output as a
 preflight. The command writes JSON to stdout with the tag, full commit,
 scenario digests, driver lock hashes, CrewAI MCP limits per scenario, model IDs,
-upstream server commits
-and the dated price file hash. Keep the image, local model and runtime
-digests with it.
+upstream server commits and the dated price file hash. Keep the image,
+local model and runtime digests with it. Set `PLAN` to a tracked path
+relative to the repository root. Each plan is a YAML list of fault entries
+(`[]` for a control). The manifest checks the entries against the split
+topology for each listed scenario. At startup the harness also checks
+the chosen configuration and contract.
 
 ```sh
 uv run --locked python experiments/external-agents/runbook.py manifest \
@@ -47,18 +52,33 @@ It counts against the cap and stays out of the analysis.
 
 ## Part 1. Frameworks
 
-For one episode, start the split stack with its frozen plan. Use a fresh
-run directory between episodes. See the [split topology guide](../../docs/your-own-agent.md)
-for starting the services and reaching the gateway or simulator.
+For each episode, set `COMPOSE_PROJECT_NAME` to a new project name so the
+database and run volume are fresh. Run one stack at a time. Build from
+the clean checkout containing `PLAN`. Set `RESULT` to a new host file and
+keep the start output private because B0 prints the episode credential.
+See the [split topology guide](../../docs/your-own-agent.md) for the network
+boundary and how to reset the stack if reusing volumes.
 
 ```sh
-docker compose --profile split run --rm split start \
+export COMPOSE_PROJECT_NAME="${EPISODE_PROJECT:?set a unique Compose project name}"
+docker compose --profile split build split simulator gateway
+docker compose --profile split run --rm -T split start \
   --scenario scenarios/dev/dev-001-single-po.yaml --config "$CONFIG" \
-  --contract "$CONTRACT" --seed "$SEED" --plan "$PLAN" --model gpt-6.1-sol
-docker compose --profile split up --detach --wait simulator gateway
+  --contract "$CONTRACT" --seed "$SEED" --plan "$PLAN" --model gpt-6.1-sol >/dev/null
+if [ "$CONFIG" = B0 ]; then
+  docker compose --profile split up --detach --wait simulator
+  (umask 077; docker compose --profile split run --rm -T --no-deps --entrypoint cat \
+    split /var/lib/fivefold/run/agent-1.token > "${TOKEN_FILE:?use a new private file}")
+else
+  docker compose --profile split up --detach --wait simulator gateway
+fi
 # Run one of the linked driver commands against the proxy's episode URL.
 docker compose --profile split run --rm split end
-docker compose --profile split run --rm split score > "$RESULT"
+docker compose --profile split run --rm split score --out /var/lib/fivefold/run/result.json
+docker compose --profile split run --rm -T --no-deps --entrypoint cat \
+  split /var/lib/fivefold/run/result.json > "$RESULT"
+# After stopping the driver and proxy containers attached to the agent network:
+docker compose --profile split down
 ```
 
 Use the [OpenAI Agents SDK](openai-agents/README.md),
@@ -66,7 +86,9 @@ Use the [OpenAI Agents SDK](openai-agents/README.md),
 In G1 and G2, put the driver and proxy on the agent network. Only the
 proxy reaches its upstream. Give the driver the gateway MCP URL and no
 simulator credential. In B0, use the direct URL and that episode's agent
-token. Use one distinct proxy episode ID per cell and seed. Run every
+token from `TOKEN_FILE`. Keep it outside the checkout and remove it after
+the episode. Use one distinct proxy episode ID per SDK, configuration,
+cell and seed. Run every
 matched cell and configuration at seed 7, then 8, then 9, with the SDKs
 in the same seeded blocks.
 
@@ -82,13 +104,14 @@ the previous spend.
 
 Use the 64 shared dev-001 fault cells in each of B0, G1 and G2. Freeze
 the selected cells with the manifest. The study command orders episodes
-by seed, then cell and configuration.
+by seed, then cell and configuration. This example is for the local runtime
+only. Set `PRICES` to the dated file and `CAP` to a positive CLI limit.
 
 ```sh
 FIVEFOLD_LIVE=1 uv run --locked python -m fivefold.harness.study \
   --out "$OUT" --scenario scenarios/dev/dev-001-single-po.yaml \
   --configs B0 G1 G2 --cells "$@" --seed 7 --episodes 3 \
-  --live "$MODEL" --spend-cap-usd "$CAP" --prices "$PRICES"
+  --live ollama:qwen3:8b --spend-cap-usd "$CAP" --prices "$PRICES"
 ```
 
 Set positional arguments to the approved fault cells. Use `ollama:qwen3:8b`
@@ -96,8 +119,9 @@ or the second approved local model for a free run. Start the approved
 local runtime first and record content digests. Use `--cells none
 --contracts C2 --episodes 1 --seed 7` for the calibration. The study CLI
 requires explicit live mode, a positive cap and a price file. Its cap is
-study-wide. Before paid Part 2, the run setup must enforce the approved
-per-episode cap and a remaining-charge check before each paid call.
+study-wide. Keep paid Part 2 blocked until the dated amendment is accepted
+and the run setup enforces the approved per-model and per-episode caps
+with a remaining-charge check before each paid call.
 
 ## Part 3. MCP servers
 
@@ -108,8 +132,13 @@ and 9. Keep each raw JSON report. Record 0027 sets the review period before
 any result is published.
 
 ```sh
+code=0
 uv run --locked python -m fivefold.conformance --fixture "$FIXTURE" --seed "$SEED" \
-  --json > "$RESULT"
+  --json > "$RESULT" || code=$?
+case "$code" in
+  0|1) ;;  # A failing probe (1) is a result. Inspect the individual verdicts.
+  *) exit "$code" ;;  # Stop and investigate errors or inconclusive runs.
+esac
 ```
 
 ## Save and replay

@@ -25,6 +25,8 @@ jobs:
       - name: Test the metering proxy
         working-directory: experiments/external-agents/proxy
         run: uv run --locked pytest -q
+      - name: Test the offline runbook
+        run: uv run --locked pytest -q experiments/external-agents/test_runbook.py
 
   tests:
     name: Tests (${{ matrix.group }})

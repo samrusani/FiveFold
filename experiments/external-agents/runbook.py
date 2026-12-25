@@ -11,8 +11,12 @@ from decimal import Decimal
 from math import ceil
 from pathlib import Path
 
+import yaml
+
 from fivefold.domain.prices import load_price_file
 from fivefold.domain.scenario import load_scenario_file, scenario_digest
+from fivefold.faults.plan import parse_plan
+from fivefold.harness.split.faults import check_split
 
 ROOT = Path(__file__).resolve().parents[2]
 TAG = "v0.3.0a1"
@@ -64,10 +68,22 @@ def manifest(args: argparse.Namespace) -> dict[str, object]:
     for provider, model in args.model:
         price_file.price(provider, model)
         models.append({"provider": provider, "model": model})
+    plans = []
+    for path in args.split_plan:
+        path = repository_file(path)
+        try:
+            entries = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            raise ValueError(f"{path} is not valid YAML") from None
+        if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+            raise ValueError(f"{path} must hold a list of fault entries")
+        plans.append((path, parse_plan(entries)))
     scenarios = []
     for path in args.scenario or [DEFAULT_SCENARIO]:
         path = repository_file(path)
         scenario = load_scenario_file(ROOT / path)
+        for _, plan in plans:
+            check_split(plan, scenario)
         scenarios.append(
             {
                 "file": path.as_posix(),
@@ -92,7 +108,7 @@ def manifest(args: argparse.Namespace) -> dict[str, object]:
         "tag": TAG,
         "commit": commit,
         "scenarios": scenarios,
-        "split_plans": [file_digest(path) for path in args.split_plan],
+        "split_plans": [file_digest(path) for path, _ in plans],
         "driver_locks": {
             driver: file_digest(Path("experiments/external-agents") / driver / "uv.lock")
             for driver in DRIVERS
