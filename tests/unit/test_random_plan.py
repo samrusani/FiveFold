@@ -406,6 +406,22 @@ def test_refund_draws_the_catalogued_f7_and_f11_variants(config: str) -> None:
         assert points == variants
 
 
+def test_refunds_and_reservations_cannot_change_worker_arguments() -> None:
+    data = REFUNDS.model_dump(mode="json", by_alias=True)
+    data["facts"]["inventory/WH-1/W-100"] = {"available": 50}
+    data["intents"].append(
+        {
+            "id": "REQ-1",
+            "operation": "reserve_inventory",
+            "accept": {"warehouse_id": "WH-1", "sku": "W-100", "quantity": 10},
+        }
+    )
+    scenario = scenario_from_data(data)
+    assert {drawn(random("F9"), seed, scenario=scenario)[0].variant for seed in range(10)} == {
+        "same_args"
+    }
+
+
 def test_early_direct_faults_target_only_refunds_approved_at_once() -> None:
     data = REFUNDS.model_dump(mode="json", by_alias=True)
     data["intents"].append(

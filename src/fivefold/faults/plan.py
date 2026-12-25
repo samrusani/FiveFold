@@ -478,8 +478,16 @@ def _targets(
     """The matches `kind` can take at `point`: one for each task intent it can act on,
     naming the intent and its call at the point; for F9, the first worker's steps."""
     if point == "agent.step":
-        if variant == "different_args" and not scenario.intents:
-            return []  # The refund task specifies one exact set of arguments (0028).
+        # A second worker can change its choice only if a purchase has another
+        # supplier. Keep the existing draws for procurement-only tasks (0009).
+        if variant == "different_args" and scenario.refund_intents:
+            has_choice = any(
+                isinstance(intent.accept, PurchaseOrderAccept)
+                and len(set(intent.accept.suppliers)) > 1
+                for intent in scenario.intents
+            )
+            if not has_choice:
+                return []
         return [{"worker": FIRST_WORKER}]
     matches: list[dict[str, str | int]] = []
     refund_variant = variant in kind.refund_variants
