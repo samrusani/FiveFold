@@ -1,0 +1,53 @@
+# Standard short-context rates, USD per million tokens, read 29 Nov 2026.
+# OpenAI: https://developers.openai.com/api/docs/pricing
+# Luna: https://developers.openai.com/api/docs/models/gpt-6-luna
+# Claude: https://platform.claude.com/docs/en/about-claude/pricing
+# Gemini: https://aistudio.google.com/docs/pricing
+# Carbon uses the announced rates effective 1 Dec 2026.
+price_date: 2026-11-29
+prices:
+  openai:
+    gpt-6.1-sol:
+      input_usd_per_million_tokens: 2
+      output_usd_per_million_tokens: 10
+      cache_read_usd_per_million_tokens: 0.10
+      cache_write_usd_per_million_tokens: 2.50
+      # 12-hour writes cost 5 USD for 1 million tokens.
+    gpt-6.2-astra:
+      input_usd_per_million_tokens: 8
+      output_usd_per_million_tokens: 40
+      cache_read_usd_per_million_tokens: 0.40
+      cache_write_usd_per_million_tokens: 10
+      # 12-hour writes cost 20 USD for 1 million tokens.
+    gpt-6-luna:
+      input_usd_per_million_tokens: 0.10
+      output_usd_per_million_tokens: 0.50
+      cache_read_usd_per_million_tokens: 0.01
+      cache_write_usd_per_million_tokens: 0.125
+  anthropic:
+    claude-fable-5-2:
+      input_usd_per_million_tokens: 8
+      output_usd_per_million_tokens: 40
+      cache_read_usd_per_million_tokens: 0.20
+      cache_write_usd_per_million_tokens: 10
+      cache_write_1h_usd_per_million_tokens: 16
+    claude-haiku-5-5:
+      input_usd_per_million_tokens: 0.10
+      output_usd_per_million_tokens: 0.50
+      cache_read_usd_per_million_tokens: 0.01
+      cache_write_usd_per_million_tokens: 0.125
+      cache_write_1h_usd_per_million_tokens: 0.20
+  google_genai:
+    gemini-4-carbon:
+      input_usd_per_million_tokens: 4
+      output_usd_per_million_tokens: 20
+      cache_read_usd_per_million_tokens: 0.20
+    gemini-3.5-flash-lite:
+      input_usd_per_million_tokens: 0.30
+      output_usd_per_million_tokens: 2.50
+      cache_read_usd_per_million_tokens: 0.03
+      # Explicit storage costs 1 USD per million token-hours. Use implicit caching.
+  ollama:
+    qwen3:8b:
+      input_usd_per_million_tokens: 0
+      output_usd_per_million_tokens: 0
