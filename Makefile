@@ -6,7 +6,7 @@ FIVEFOLD_TEMPORAL_CLI ?= $(CURDIR)/.temporal/temporal
 export FIVEFOLD_ADMIN_DSN FIVEFOLD_TEMPORAL_CLI
 
 .DEFAULT_GOAL := help
-.PHONY: help setup temporal-setup check-temporal tla-setup check-tla tla-tables tla-ci tla-nightly fmt lint typecheck test test-fast test-pg check db-up db-down db-reset demo \
+.PHONY: help setup temporal-setup check-temporal tla-setup check-tla tla-tables tla-ci tla-nightly fmt lint typecheck test test-fast test-pg test-replays test-remaining check db-up db-down db-reset demo \
 	viewer-build viewer viewer-e2e preflight-openai-agents preflight-google-adk clean
 
 help: ## List the targets
@@ -55,6 +55,16 @@ test-fast: ## Run the tests that need no database
 
 test-pg: ## Run only the tests that need PostgreSQL
 	$(UV) run pytest -m pg
+
+# Keep the two CI selections complementary. New files go to test-remaining.
+REPLAY_TESTS := tests/pg/test_b1.py tests/pg/test_b2.py tests/pg/test_expected_refunds.py \
+                tests/pg/test_f8.py tests/pg/test_shrink.py
+
+test-replays: ## Run five replay and shrinking modules on their own CI runner
+	$(UV) run pytest $(REPLAY_TESTS)
+
+test-remaining: ## Run the rest of the deterministic suite on a second CI runner
+	$(UV) run pytest $(addprefix --ignore=,$(REPLAY_TESTS))
 
 check: check-temporal tla-ci ## Lint, type check and run the bounded model and every test
 	$(MAKE) lint typecheck test

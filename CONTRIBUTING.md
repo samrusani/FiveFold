@@ -29,6 +29,14 @@ make help       # every target
 
 After a gateway state-machine change, run `make tla-tables` to refresh the model's checked-in tables.
 
+Pull requests and pushes to main run the deterministic suite on two runners.
+`make test-replays` runs the five modules in `REPLAY_TESTS`.
+`make test-remaining` runs every other test, including new files.
+Each runner gets its own PostgreSQL service and uses `HYPOTHESIS_PROFILE=ci`.
+The second runner also runs lint, type checking and the bounded gateway model.
+Both runners must pass the combined check.
+For local development, `HYPOTHESIS_PROFILE=ci make check` still runs everything in sequence.
+
 CI also builds the wheel, installs it outside the checkout and runs demo 1 against PostgreSQL 16.
 
 The demos, the tests and every command that runs an episode connect with `FIVEFOLD_ADMIN_DSN`, which defaults to the Compose database, `postgresql://postgres@127.0.0.1:5432/postgres`. Any PostgreSQL 16 server works if that connection is a superuser and the component roles can log in. `db/bootstrap.sql` creates those roles without a password; the Compose database and CI trust local connections, so the roles need none there. Test runs that share one server at the same time need different `FIVEFOLD_TEST_DB_PREFIX` values.
