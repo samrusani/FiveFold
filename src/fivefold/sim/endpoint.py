@@ -11,11 +11,11 @@ Both callers build requests from the same models, so a body that does not parse 
 bug in the caller. The endpoint raises, which fails the run loudly, instead of
 inventing an answer the API does not define.
 
-The simulator never waits. `get_approval_status` with `wait_ms` above 0 (B0's tool,
-0008) waits here, on the scheduler's clock: while the approval is pending, the endpoint
-asks again every `poll_ms` until it is decided or the wait ends. A wait above the run's
-`max_wait_ms` does not parse (0005), so the endpoint never polls past it: one wait makes
-at most `1 + ceil(max_wait_ms / poll_ms)` lookups, 121 with the defaults.
+The simulator never waits. `get_approval_status` (0008) and direct `get_refund_status`
+(0028) with `wait_ms` above 0 wait here, on the scheduler's clock. The endpoint asks
+again every `poll_ms` while the approval is pending or the refund is still invisible.
+A wait above the run's `max_wait_ms` does not parse (0005), so one wait makes at most
+`1 + ceil(max_wait_ms / poll_ms)` lookups, 121 with the defaults.
 
 Two fault points of record 0006 are reached here, and `points` decides what fires there:
 
@@ -142,23 +142,31 @@ def endpoint(
             delay = points.write_received(request)
             if delay is not None:
                 return await commit_late(parsed, caller, delay)
+        shape = None
         if points is not None and isinstance(
             parsed, GetOrderStatus | GetReservationStatus | GetRefundStatus
         ):
             shape = points.status_answer(request)
-            if shape is not None:
-                shaped: BaseModel = method(
-                    parsed,
-                    caller=caller,
-                    vt=scheduler.now,
-                    as_of_vt=shape.as_of_vt,
-                    reflect_vt=shape.reflect_vt,
-                    contract_violation=shape.contract_violation,
-                )
-                if shape.hold_ms > 0:
-                    await scheduler.sleep(shape.hold_ms)
-                return shaped
-        answer: BaseModel = method(parsed, caller=caller, vt=scheduler.now)
+        answer: BaseModel
+        if (
+            isinstance(parsed, GetRefundStatus)
+            and parsed.wait_ms > 0
+            and (shape is None or not shape.contract_violation)
+        ):
+            answer = await wait_for_refund(parsed, caller, scheduler.now + parsed.wait_ms, shape)
+        elif shape is not None:
+            answer = method(
+                parsed,
+                caller=caller,
+                vt=scheduler.now,
+                as_of_vt=shape.as_of_vt,
+                reflect_vt=shape.reflect_vt,
+                contract_violation=shape.contract_violation,
+            )
+        else:
+            answer = method(parsed, caller=caller, vt=scheduler.now)
+        if shape is not None and shape.hold_ms > 0:
+            await scheduler.sleep(shape.hold_ms)
         if isinstance(parsed, GetApprovalStatus) and parsed.wait_ms > 0:
             deadline = scheduler.now + parsed.wait_ms
             while (
@@ -168,14 +176,27 @@ def endpoint(
             ):
                 await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
                 answer = method(parsed, caller=caller, vt=scheduler.now)
-        if isinstance(parsed, GetRefundStatus) and parsed.wait_ms > 0:
-            deadline = scheduler.now + parsed.wait_ms
-            while (
-                isinstance(answer, StatusAnswer) and not answer.effects and scheduler.now < deadline
-            ):
-                await scheduler.sleep(min(poll_ms, deadline - scheduler.now))
-                answer = method(parsed, caller=caller, vt=scheduler.now)
         return answer
+
+    async def wait_for_refund(
+        request: GetRefundStatus, caller: str, deadline: int, shape: StatusShape | None
+    ) -> BaseModel:
+        # F10 shapes the outgoing answer once. Internal polls use the same lag against
+        # the current run time without consuming more answers from the fault's count.
+        lag = (
+            simulator.config.params.status_lag_ms
+            if shape is not None and shape.as_of_vt is not None
+            else 0
+        )
+        while True:
+            now = scheduler.now
+            answer = simulator.get_refund_status(
+                request, caller=caller, vt=now, as_of_vt=max(0, now - lag) if lag else None
+            )
+            remaining = deadline - scheduler.now
+            if not isinstance(answer, StatusAnswer) or answer.effects or remaining <= 0:
+                return answer
+            await scheduler.sleep(min(poll_ms, remaining))
 
     async def commit_late(write: Write, caller: str, delay: WriteDelay) -> BaseModel:
         """F5: receive the write now, and commit it `delay_ms` later.

@@ -36,11 +36,14 @@ a fixed plan could also say:
   target is the write of one task intent, as the cells of `faults/expected.yaml` target
   the purchase order: the match names the intent and its call at the point, which is the
   write itself, its committed answer for F2, its status call at `sim.status.answer`, or,
-  for B0's early F6 and F7, its approval request. F7 targets only intents that order
-  from a quote. F9 matches the first worker's steps. B0's early F6 and F7 fire as the
-  answer to the approval request reaches the agent, so they target only intents whose
-  every acceptable write policy approves at once, as dev-001's; where a human decides,
-  that answer is still pending.
+  for B0's early F6 and F7, its approval request. Procurement F7 targets only intents
+  that order from a quote. F9 matches the first worker's steps. B0's early F6 and F7
+  fire as the answer to the approval request reaches the agent, so they target only
+  intents whose every acceptable write policy approves at once, as dev-001's; where
+  a human decides, that answer is still pending.
+- Refund targets use the refund cell triggers (0028). F7 draws the early and late
+  eligibility or note changes. Refund-only tasks draw F9 `same_args`. F11 can draw
+  `different_args` on the checkpointed workers in B0, G1 and G2.
 - Occurrence: 1, the first matching event, as in every cell. Each entry counts its own
   events, so faults drawn together still reach retries and resends: after F12 drops the
   gateway's first request, F2 drops the committed answer to its retry. A crash fault
@@ -59,6 +62,8 @@ a fixed plan could also say:
 - Every combination passes `check_configuration` and `check_run`, and those that fail
   are left out: F10 below C1, for example, or `stale_within_lag` with no status lag.
   F10 is left out in G1 too, where nothing ever asks for a status answer (0008).
+  Refund status faults target G2's recovery probes. Draw F2 alongside F10 to make
+  a committed reply go missing, as the fixed refund cells do.
 
 F8 needs an in-process memory scenario and a fixed plan (0023).
 A fault that the chosen run cannot inject is refused before the run starts.
@@ -71,10 +76,19 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from fivefold.domain.api import AnyOperation
 from fivefold.domain.authority import PolicyDecision
 from fivefold.domain.contracts import Capability, Contract
+from fivefold.domain.refunds import RefundOperation
 from fivefold.domain.rules import Operation
-from fivefold.domain.scenario import Authority, Intent, Params, PurchaseOrderAccept, Scenario
+from fivefold.domain.scenario import (
+    Authority,
+    Params,
+    PurchaseOrderAccept,
+    RefundIntent,
+    Scenario,
+    TaskIntent,
+)
 from fivefold.faults.catalog import (
     BUILT,
     F5_BEYOND_DEADLINE,
@@ -309,9 +323,10 @@ FIRST_WORKER = "agent-1"
 APPROVAL_REQUEST = "request_approval"
 """B0's call whose answer holds an approval that policy grants at once (0008)."""
 
-STATUS_CALLS: Mapping[Operation, str] = {
+STATUS_CALLS: Mapping[AnyOperation, str] = {
     Operation.SUBMIT_PURCHASE_ORDER: "get_order_status",
     Operation.RESERVE_INVENTORY: "get_reservation_status",
+    RefundOperation.SUBMIT_REFUND: "get_refund_status",
 }
 """The destination's status call for each write operation (0005)."""
 
@@ -418,21 +433,33 @@ def _choices(
     why."""
     if config not in CONFIGS:
         raise ValueError(f"a run's configuration is one of {', '.join(CONFIGS)}, not {config}")
-    if kind.fault is FaultId.F10 and config == "G1":
-        return [], "it changes status answers, and nothing in G1 asks for one (0008)"
-    if kind.action is Action.CHANGE_QUOTE and not any(
-        intent.operation is Operation.SUBMIT_PURCHASE_ORDER for intent in scenario.intents
+    if kind.fault is FaultId.F10:
+        if config == "G1":
+            return [], "it changes status answers, and nothing in G1 asks for one (0008)"
+        if not contract.has(Capability.STATUS):
+            return [], f"F10 needs a status lookup, which {contract} does not offer"
+        if config != "G2" and not scenario.intents:
+            return [], f"the scripted refund policy in {config} does not call get_refund_status"
+    if (
+        kind.action is Action.CHANGE_QUOTE
+        and not scenario.refund_intents
+        and not any(
+            intent.operation is Operation.SUBMIT_PURCHASE_ORDER for intent in scenario.intents
+        )
     ):
         return [], "it changes the quote an order cites, and no task intent orders from a quote"
     found: list[PlannedFault] = []
     why: list[str] = []
-    variants: tuple[str | None, ...] = tuple(sorted(kind.variants)) or (None,)
+    population = kind.plan_variants if scenario.refund_intents else kind.variants
+    variants: tuple[str | None, ...] = tuple(sorted(population)) or (None,)
     for variant in variants:
-        points = kind.variants[variant] if variant is not None else None
+        if kind.fault is FaultId.F11 and variant in kind.refund_variants and config in ("B1", "B2"):
+            continue
+        points = population[variant] if variant is not None else None
         for point in sorted(points if points is not None else kind.points):
             if not point_exists(kind, point, gateway=config in ("G1", "G2")):
                 continue
-            for match in _targets(kind, point, scenario):
+            for match in _targets(kind, variant, point, scenario, config=config):
                 at = Trigger(point=point, match=match)
                 choice = PlannedFault(fault=kind.fault, variant=variant, at=at)
                 least = {name: low for name, (low, _) in _ranges(choice, scenario.params).items()}
@@ -445,16 +472,38 @@ def _choices(
     return found, "; ".join(dict.fromkeys(why)) or "no trigger of it fits the run"
 
 
-def _targets(kind: FaultKind, point: str, scenario: Scenario) -> list[dict[str, str | int]]:
+def _targets(
+    kind: FaultKind, variant: str | None, point: str, scenario: Scenario, *, config: str
+) -> list[dict[str, str | int]]:
     """The matches `kind` can take at `point`: one for each task intent it can act on,
     naming the intent and its call at the point; for F9, the first worker's steps."""
     if point == "agent.step":
+        # A second worker can change its choice only if a purchase has another
+        # supplier. Keep the existing draws for procurement-only tasks (0009).
+        if variant == "different_args" and scenario.refund_intents:
+            has_choice = any(
+                isinstance(intent.accept, PurchaseOrderAccept)
+                and len(set(intent.accept.suppliers)) > 1
+                for intent in scenario.intents
+            )
+            if not has_choice:
+                return []
         return [{"worker": FIRST_WORKER}]
     matches: list[dict[str, str | int]] = []
-    for intent in scenario.intents:
+    refund_variant = variant in kind.refund_variants
+    for intent in scenario.task_intents:
         operation = intent.operation
+        refund = isinstance(intent, RefundIntent)
         call: dict[str, str | int]
-        if kind.action is Action.CHANGE_QUOTE and operation is not Operation.SUBMIT_PURCHASE_ORDER:
+        if refund_variant and not refund:
+            continue
+        if (
+            kind.action is Action.CHANGE_QUOTE
+            and not refund_variant
+            and operation is not Operation.SUBMIT_PURCHASE_ORDER
+        ):
+            continue
+        if kind.fault is FaultId.F10 and refund and config != "G2":
             continue
         if point.startswith("agent."):
             call = {"tool": str(operation)}
@@ -476,10 +525,14 @@ def _targets(kind: FaultKind, point: str, scenario: Scenario) -> list[dict[str, 
     return matches
 
 
-def _approved_at_once(intent: Intent, authority: Authority) -> bool:
+def _approved_at_once(intent: TaskIntent, authority: Authority) -> bool:
     """Whether policy approves every acceptable write of `intent` as its request arrives
-    (0002, rule 6): a reservation, or a purchase order from any of its suppliers at its
-    highest acceptable price. B0 then finds the approval in the answer to its request."""
+    (0002, rule 6): a reservation, a purchase order from any of its suppliers at its
+    highest acceptable price, or a refund for the requested amount (0028). B0 then finds
+    the approval in the answer to its request."""
+    if isinstance(intent, RefundIntent):
+        scope = {"max_amount_minor": intent.accept.amount_minor}
+        return authority.refund_policy_decision(scope) is PolicyDecision.APPROVE
     accept = intent.accept
     if not isinstance(accept, PurchaseOrderAccept):
         return True
