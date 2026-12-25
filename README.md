@@ -140,7 +140,11 @@ The gateway is a research design, not hardened for production ([SECURITY.md](SEC
 
 ## Status
 
-Version 0.2.1 is a patch release in the 0.2 series. Install it with `pip install fivefold`. [PyPI](https://pypi.org/project/fivefold/0.2.1/)
+Version 0.2.1 is the latest full release. Install it with `pip install fivefold`. [PyPI](https://pypi.org/project/fivefold/0.2.1/)
+
+The source tree for 0.3.0a1 adds [synthetic refunds](docs/refunds.md). A lost reply can leave an agent unsure whether a refund went through. The new scenario checks whether retrying debits the payment twice and whether the agent reports the outcome correctly.
+
+The [external evaluation runbook](experiments/external-agents/README.md) covers the OpenAI Agents SDK, Google ADK and CrewAI. The drivers and their locked environments live in the repository. The scripted checks use no provider key. [Changelog](CHANGELOG.md)
 
 Version 0.2.0 includes F8, a memory correction after a proposal in a dedicated in-process scenario, and the optional AliceMemory exercise. It also includes the scripted Temporal and DBOS baselines, the MCP lost-reply conformance test, run shrinking and the bounded TLA+ gateway model checked in CI. [Fault catalog](docs/faults.md#f8-in-the-memory-scenario) · [Run-shrinking walkthrough](docs/shrinking.md) · [MCP conformance walkthrough](docs/conformance.md)
 
