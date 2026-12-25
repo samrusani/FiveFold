@@ -1191,17 +1191,21 @@ def test_mixed_reports_retain_each_scenario_family_s_comparison_tables() -> None
             assert table(mixed, title) == table(standalone, title)
 
 
-def test_refund_comparisons_keep_unclassified_scenario_ids_in_their_own_sections() -> None:
+@pytest.mark.parametrize(
+    ("known_id", "title"), [(DEV_REFUNDS.stem, "Refunds"), (DEV_001.stem, "Procurement")]
+)
+def test_comparisons_keep_unclassified_scenario_ids_in_their_own_sections(
+    known_id: str, title: str
+) -> None:
     report = markdown_report(
         [
-            make_result(scenario_id=DEV_REFUNDS.stem, plan=[]),
+            make_result(scenario_id=known_id, plan=[]),
             make_result(scenario_id="custom-refunds", plan=[]),
             make_result(scenario_id="custom-purchase-order", plan=[]),
         ]
     )
-    assert "## Procurement" not in report
-    for title in ("Refunds", "Scenario custom-refunds", "Scenario custom-purchase-order"):
-        assert "| G2 | C2 | 1/1 | 0/1 | 0/1 |" in section(report, title)
+    for heading in (title, "Scenario custom-refunds", "Scenario custom-purchase-order"):
+        assert "| G2 | C2 | 1/1 | 0/1 | 0/1 |" in section(report, heading)
     assert report.count("Cost is not computed") == 1
 
 

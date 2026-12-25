@@ -25,9 +25,10 @@ optional `wait_ms` defaults to 0. A positive wait returns when a refund
 is visible or the wait expires, bounded by the scenario’s status limit.
 Use the returned `as_of_vt` and the C1 settle rule to interpret an empty
 answer. During an F10 `stale_within_lag` wait, each poll checks what was
-visible one status lag earlier. The single reply counts once toward the
-fault's answer count. C2 binds the write key to the request. C3 adds atomic checks of the cited inputs and
-approval. A lost reply can still leave a C0 outcome unknown.
+visible one status lag earlier. The reply consumes one fault count.
+The `delayed` variant holds the answer after polling finishes.
+C2 binds the write key to the request. C3 adds atomic checks of the
+cited inputs and approval. A lost reply can still leave a C0 outcome unknown.
 
 The default balance can cover a second partial refund. In G1, or on a
 direct route with two workers, separate approvals can let both writes
@@ -45,9 +46,9 @@ sufficient dependency only when it leaves too little for the refund.
 Property 3 also checks the cited terms. Property 4 removes the run's
 own balance debits before applying the feasibility rule.
 
-When a Markdown report includes `dev-002-refunds` alongside other
-scenarios, refund and procurement results have separate comparison
-tables. Each unrecognized scenario ID gets its own section in that report.
+Markdown reports give the published refund and procurement scenario
+families separate comparison tables. Saved results identify the scenario
+by ID, so each unrecognized ID has its own tables in a mixed report.
 The CSV still has one row per run.
 
 ```sh

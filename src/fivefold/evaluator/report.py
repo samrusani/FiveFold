@@ -757,7 +757,7 @@ def _comparison_group(row: Row) -> tuple[str, ...]:
 
 def _comparison_sections(rows: Sequence[Row], prices: PriceFile | None) -> list[str]:
     groups = _groups(rows, _comparison_group)
-    if len(groups) < 2 or not any(key == ("Refunds",) for key, _ in groups):
+    if len(groups) < 2:
         return [*_comparison_tables(rows), *_cost_table(rows, prices)]
 
     lines: list[str] = []
