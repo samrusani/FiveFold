@@ -46,6 +46,7 @@ from fivefold.faults.plan import FaultInjector, parse_plan
 from fivefold.harness.log import MemoryHarnessLog
 from fivefold.harness.rng import Generators
 from fivefold.harness.scheduler import Scheduler
+from fivefold.harness.sim_points import SimulatorPoints
 from fivefold.harness.transport import Reply, Transport
 from fivefold.sim import ControlError, Simulator
 from fivefold.sim.endpoint import endpoint
@@ -1274,3 +1275,169 @@ def test_direct_refund_status_waits_for_a_visible_effect_or_deadline(
         assert commit <= answer.as_of_vt <= commit + 20
     else:
         assert wait <= answer.as_of_vt <= wait + 50
+
+
+def _refund_transport_with_f10(
+    sim: Simulator,
+    scheduler: Scheduler,
+    log: MemoryHarnessLog,
+    variant: str,
+    *,
+    point: str = "sim.status.answer",
+    count: int = 1,
+) -> Transport:
+    faults = FaultInjector(
+        parse_plan(
+            [
+                {
+                    "fault": "F10",
+                    "variant": variant,
+                    "at": {"point": point},
+                    "params": {"count": count},
+                }
+            ]
+        )
+    )
+    transport = Transport(
+        scheduler, log, Generators(3).get("latency"), max_hop_latency_ms=5, faults=faults
+    )
+    points = SimulatorPoints(
+        scheduler,
+        faults,
+        log,
+        dispatch_timeout_ms=200,
+        status_lag_ms=sim.config.params.status_lag_ms,
+    )
+    transport.serve("simulator", endpoint(sim, scheduler, poll_ms=20, points=points))
+    transport.observe(points.answer_sent)
+    return transport
+
+
+@pytest.mark.parametrize(
+    ("start", "wait", "commit", "sent_at", "visible"),
+    [
+        (0, 100, 65, 85, True),
+        (0, 63, 70, 68, False),
+        (0, 0, None, 5, False),
+        (20, 100, 0, 25, True),
+    ],
+    ids=["visible-during-wait", "deadline", "zero-wait", "already-visible"],
+)
+def test_direct_refund_status_waits_with_in_contract_f10(
+    make_refund_sim: SimFactory,
+    refund_data: Data,
+    start: int,
+    wait: int,
+    commit: int | None,
+    sent_at: int,
+    visible: bool,
+) -> None:
+    lag_ms = 10
+    refund_data["params"]["status_lag_ms"] = lag_ms
+    sim = make_refund_sim(Contract.C1, credentials=(GW, "agent-1"))
+    scheduler = Scheduler()
+    log = MemoryHarnessLog()
+    transport = _refund_transport_with_f10(sim, scheduler, log, "stale_within_lag", count=2)
+
+    async def read() -> None:
+        await scheduler.sleep(start)
+        for wait_ms in (wait, 0, 0):
+            await transport.call(
+                hop="agent_sim",
+                sender="agent-1",
+                receiver="simulator",
+                api="get_refund_status",
+                body={"intent_id": "REFUND-1", "wait_ms": wait_ms},
+                intent_id="REFUND-1",
+                timeout_ms=300,
+            )
+
+    async def write(at: int) -> None:
+        await scheduler.sleep(at)
+        _committed(sim.submit_refund(_refund(), caller=GW, vt=scheduler.now))
+
+    async def run() -> None:
+        scheduler.spawn("agent-1", read(), name="refund-status")
+        if commit is not None:
+            scheduler.spawn("refund-writer", write(commit), name="refund-write")
+        await scheduler.run()
+
+    asyncio.run(run())
+    answers = [msg for msg in log.messages if msg.kind == "answer"]
+    statuses = [StatusAnswer.model_validate(msg.body) for msg in answers]
+    first = statuses[0]
+    assert [effect.effect_id for effect in first.effects] == (["RF-0001"] if visible else [])
+    assert [msg.sent_vt for msg in answers] == [sent_at, sent_at + 10, sent_at + 20]
+    assert [status.as_of_vt for status in statuses] == [
+        max(0, sent_at - lag_ms),
+        sent_at + 10 - lag_ms,
+        sent_at + 20,
+    ]
+    assert [(row.target_seq, row.params) for row in log.faults] == [
+        (answers[0].correlation, {"count": 2}),
+        (answers[0].seq, {"count": 2, "answer_no": 1}),
+        (answers[1].seq, {"count": 2, "answer_no": 2}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("variant", "point", "caller", "hold_ms"),
+    [
+        ("stale_beyond_lag", "sim.write.received", "agent-1", 0),
+        ("delayed", "sim.status.answer", "agent-1", 200),
+        ("stale_within_lag", "sim.status.answer", "forbidden-agent", 0),
+    ],
+    ids=["beyond-lag", "delayed", "refusal"],
+)
+def test_direct_refund_wait_preserves_faults_and_refusals(
+    make_refund_sim: SimFactory,
+    refund_data: Data,
+    variant: str,
+    point: str,
+    caller: str,
+    hold_ms: int,
+) -> None:
+    refund_data["params"]["status_lag_ms"] = 10
+    sim = make_refund_sim(Contract.C1, credentials=("agent-1",))
+    scheduler = Scheduler()
+    log = MemoryHarnessLog()
+    transport = _refund_transport_with_f10(sim, scheduler, log, variant, point=point)
+
+    async def call() -> None:
+        written = await transport.call(
+            hop="agent_sim",
+            sender="agent-1",
+            receiver="simulator",
+            api="submit_refund",
+            body=_refund().model_dump(mode="json"),
+            intent_id="REFUND-1",
+            timeout_ms=300,
+        )
+        assert written.answer_class == "committed"
+        await transport.call(
+            hop="agent_sim",
+            sender=caller,
+            receiver="simulator",
+            api="get_refund_status",
+            body={"intent_id": "REFUND-1", "wait_ms": 100},
+            intent_id="REFUND-1",
+            timeout_ms=300,
+        )
+
+    async def run() -> None:
+        scheduler.spawn(caller, call(), name="refund-status")
+        await scheduler.run()
+
+    asyncio.run(run())
+    request, reply = [msg for msg in log.messages if msg.api == "get_refund_status"]
+    assert request.delivered_vt is not None
+    assert reply.sent_vt == request.delivered_vt + hold_ms
+    if caller == "forbidden-agent":
+        assert Refusal.model_validate(reply.body).reason is RefusalReason.FORBIDDEN
+    else:
+        answer = StatusAnswer.model_validate(reply.body)
+        assert answer.as_of_vt == request.delivered_vt
+        assert [effect.effect_id for effect in answer.effects] == (["RF-0001"] if hold_ms else [])
+    fired, shaped = log.faults
+    assert (fired.variant, fired.point) == (variant, point)
+    assert (shaped.target_seq, shaped.params) == (reply.seq, {"count": 1, "answer_no": 1})
