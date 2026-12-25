@@ -153,7 +153,7 @@ class Intent(ScenarioModel):
             )
         return self
 
-    def accepts(self, operation: Operation, args: Mapping[str, object]) -> bool:
+    def accepts(self, operation: object, args: Mapping[str, object]) -> bool:
         """Whether a write with these args is acceptable for this intent (0004, definitions).
 
         Same operation, sku and quantity; for purchase orders, a supplier in the allowed
