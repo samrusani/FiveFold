@@ -34,10 +34,12 @@ from fivefold.faults.plan import (
 from fivefold.harness.demo import DEV_001, DEV_002
 from fivefold.harness.rng import Generator, Generators
 from fivefold.harness.run import CONFIGS, GATEWAY_CONFIGS, RunSpec, run_plan
+from fivefold.paths import DEV_REFUNDS
 
 DEV = load_scenario_file(DEV_001)
 HUMAN = load_scenario_file(DEV_002)
 """dev-002: dev-001 with an order above the auto-approval threshold, so a human approves."""
+REFUNDS = load_scenario_file(DEV_REFUNDS)
 
 SEEDS = range(200)
 EVERY = [str(fault) for fault in BUILT if fault is not FaultId.F8]
@@ -342,6 +344,129 @@ def test_the_faults_a_random_plan_can_draw_in_dev_001() -> None:
         with_f10 = contract is Contract.C1 and config != "G1"
         expected = sorted([*others, *([FaultId.F10] if with_f10 else [])], key=list(FaultId).index)
         assert found == tuple(expected), (config, contract)
+
+
+# Refund plans (0028) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fault", "variant", "point", "match"),
+    [
+        ("F2", None, "net.gw_sim.answer", {"api": "submit_refund", "answer": "committed"}),
+        ("F5", "beyond_deadline", "sim.write.received", {"api": "submit_refund"}),
+        ("F7", "early_harmless", "gw.dispatch.before_check", {"api": "submit_refund"}),
+        ("F9", "same_args", "agent.step", {"worker": "agent-1"}),
+    ],
+)
+def test_seed_zero_targets_refund_writes_and_workers(
+    fault: str, variant: str | None, point: str, match: dict[str, str]
+) -> None:
+    (entry,) = drawn(random(fault, most=1), 0, scenario=REFUNDS)
+    assert entry.at.point == point
+    assert entry.variant == variant
+    if fault != "F9":
+        match = {**match, "intent_id": "REFUND-1"}
+    assert entry.at.match == match
+
+
+@pytest.mark.parametrize("config", CONFIGS)
+def test_refund_draws_the_catalogued_f7_and_f11_variants(config: str) -> None:
+    early, late = (
+        ("gw.dispatch.before_check", "net.gw_sim.request")
+        if config in GATEWAY_CONFIGS
+        else ("net.agent_sim.answer", "net.agent_sim.request")
+    )
+    expected = {
+        "F7": {
+            "early_relevant": early,
+            "early_harmless": early,
+            "late_relevant": late,
+            "late_harmless": late,
+        },
+        "F11": {
+            "after_tool_call": "agent.after_tool_call",
+            "after_tool_result": "agent.after_tool_result",
+        },
+    }
+    if config not in ("B1", "B2"):
+        expected["F11"]["different_args"] = "agent.after_tool_result"
+    for fault, variants in expected.items():
+        points = {}
+        for seed in range(40):
+            (entry,) = drawn(random(fault, most=1), seed, config=config, scenario=REFUNDS)
+            points[entry.variant] = entry.at.point
+            assert entry.params.keys() == ({"restart_delay_ms"} if fault == "F11" else set())
+            assert entry.at.match["intent_id"] == "REFUND-1"
+            if entry.at.point == "net.agent_sim.answer":
+                assert entry.at.match["api"] == "request_approval"
+            elif fault == "F11":
+                assert entry.at.match["tool"] == "submit_refund"
+            else:
+                assert entry.at.match["api"] == "submit_refund"
+        assert points == variants
+
+
+def test_early_direct_faults_target_only_refunds_approved_at_once() -> None:
+    data = REFUNDS.model_dump(mode="json", by_alias=True)
+    data["intents"].append(
+        {
+            "id": "REFUND-2",
+            "operation": "submit_refund",
+            "accept": {**data["intents"][0]["accept"], "amount_minor": 5500},
+        }
+    )
+    scenario = scenario_from_data(data)
+    for fault in ("F6", "F7"):
+        matches = {
+            (entry.at.point, entry.at.match["intent_id"])
+            for seed in range(40)
+            for entry in drawn(random(fault, most=1), seed, config="B0", scenario=scenario)
+        }
+        assert matches == {
+            ("net.agent_sim.answer", "REFUND-1"),
+            ("net.agent_sim.request", "REFUND-1"),
+            ("net.agent_sim.request", "REFUND-2"),
+        }
+
+
+@pytest.mark.parametrize("lag", [0, 3000])
+def test_refund_f10_targets_the_status_call_or_write(lag: int) -> None:
+    params = REFUNDS.params.model_copy(update={"status_lag_ms": lag})
+    scenario = REFUNDS.model_copy(update={"params": params})
+    seen = {}
+    for seed in range(40):
+        (entry,) = drawn(random("F10", most=1), seed, scenario=scenario)
+        seen[entry.variant] = (entry.at.point, entry.at.match["api"])
+        assert entry.at.match["intent_id"] == "REFUND-1"
+        assert 1 <= entry.param("count") <= 20
+    expected = {
+        "delayed": ("sim.status.answer", "get_refund_status"),
+        "stale_beyond_lag": ("sim.write.received", "submit_refund"),
+    }
+    if lag:
+        expected["stale_within_lag"] = expected["delayed"]
+    assert seen == expected
+
+
+@pytest.mark.parametrize(
+    ("config", "contract", "reason"),
+    [
+        ("G2", Contract.C0, "C0 does not offer"),
+        ("G2", Contract.C2, "C2 does not offer"),
+        ("G2", Contract.C3, "C3 does not offer"),
+        ("G1", Contract.C1, "nothing in G1 asks for one"),
+        ("B0", Contract.C1, "does not call get_refund_status"),
+        ("B1", Contract.C1, "does not call get_refund_status"),
+        ("B2", Contract.C1, "does not call get_refund_status"),
+    ],
+)
+def test_refund_f10_is_refused_when_the_run_cannot_probe(
+    config: str, contract: Contract, reason: str
+) -> None:
+    with pytest.raises(ValueError, match=reason) as refused:
+        drawn(random("F2", "F10"), 0, config=config, contract=contract, scenario=REFUNDS)
+    assert f"F10 cannot fire in {config} at {contract}" in str(refused.value)
+    assert FaultId.F10 not in drawable_faults(scenario=REFUNDS, config=config, contract=contract)
 
 
 # The run's plan ------------------------------------------------------------------------------

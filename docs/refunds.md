@@ -24,7 +24,9 @@ lookup nor an honoured key. C1 adds direct `get_refund_status`. Its
 optional `wait_ms` defaults to 0. A positive wait returns when a refund
 is visible or the wait expires, bounded by the scenario’s status limit.
 Use the returned `as_of_vt` and the C1 settle rule to interpret an empty
-answer. C2 binds the write key to the request. C3 adds atomic checks of the cited inputs and
+answer. During an F10 `stale_within_lag` wait, each poll checks what was
+visible one status lag earlier. The single reply counts once toward the
+fault's answer count. C2 binds the write key to the request. C3 adds atomic checks of the cited inputs and
 approval. A lost reply can still leave a C0 outcome unknown.
 
 The default balance can cover a second partial refund. In G1, or on a
@@ -43,6 +45,11 @@ sufficient dependency only when it leaves too little for the refund.
 Property 3 also checks the cited terms. Property 4 removes the run's
 own balance debits before applying the feasibility rule.
 
+When a Markdown report includes `dev-002-refunds` alongside other
+scenarios, refund and procurement results have separate comparison
+tables. Each unrecognized scenario ID gets its own section in that report.
+The CSV still has one row per run.
+
 ```sh
 HYPOTHESIS_PROFILE=ci uv run --locked pytest tests/pg/test_expected_refunds.py
 ```
@@ -51,3 +58,16 @@ The matrix runs the scripted policy and synthetic records, with a known
 fault and seed for each row. Use the
 same scenario, seed, contract, fault plan and recording commit to replay
 a saved run. See [Studies and replay](studies.md).
+
+## Random plans
+
+For example, `{random: {from: [F2, F5, F7], max: 2}}` draws one or two
+faults for the refund task. F2 targets the committed refund reply and F5
+targets the incoming refund. F7 changes order eligibility or a note.
+F9 uses the same arguments because the task specifies one exact refund.
+The F11 variant that changes the amount applies to B0, G1 and G2.
+
+The scripted refund policy relies on G2 for C1 recovery probes. F10
+can shape a probe only if something causes a lookup. To exercise a
+specific status fault, use the fixed F2 and F10 plan from the matrix.
+A random draw may miss the trigger.

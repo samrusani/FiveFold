@@ -20,12 +20,14 @@ from fivefold.domain.scenario import Scenario, load_scenario_file
 from fivefold.evaluator.report import plan_label, planned_faults
 from fivefold.harness.demo import DEV_001
 from fivefold.harness.run import InprocRun, RunSpec, run_plan
+from fivefold.paths import DEV_REFUNDS
 from fivefold.recorder.cassette import sha256
 from fivefold.recorder.playback import compare, play, record, records
 
 pytestmark = pytest.mark.pg
 
 DEV = load_scenario_file(DEV_001)
+REFUNDS = load_scenario_file(DEV_REFUNDS)
 
 PLAN: dict[str, Any] = {"random": {"from": ["F2", "F4", "F11", "F12"], "max": 3}}
 
@@ -143,3 +145,40 @@ def test_a_scenarios_random_plan_plays_back_and_reports_its_faults(
     assert label.endswith(
         " + F12 at net.gw_sim.request when api=submit_purchase_order, intent_id=REQ-1"
     )
+
+
+@pytest.mark.parametrize(
+    ("seed", "expected"),
+    [
+        pytest.param(0, {"F2": None}, id="lost-commit-reply"),
+        pytest.param(0, {"F5": "beyond_deadline"}, id="late-commit"),
+        pytest.param(0, {"F7": "early_harmless"}, id="note-update"),
+        pytest.param(0, {"F9": "same_args"}, id="second-worker"),
+        pytest.param(1, {"F2": None, "F10": "delayed"}, id="delayed-status-after-loss"),
+        pytest.param(1, {"F11": "different_args"}, id="restart-with-changed-amount"),
+    ],
+)
+def test_random_refund_faults_fire_and_their_fixed_plan_is_recorded(
+    run_database: Callable[[str], str], seed: int, expected: dict[str, str | None]
+) -> None:
+    random_plan = {"random": {"from": list(expected), "max": len(expected)}}
+    spec = RunSpec(REFUNDS, "G2", Contract.C1, seed, plan=random_plan)
+    plan = run_plan(spec)
+    assert {str(entry.fault): entry.variant for entry in plan} == expected
+    dsn = run_database(f"rnd_refund_{next(reversed(expected)).lower()}")
+    run = execute(spec, dsn)
+    assert run.result.evaluation is not None
+    assert recorded_plan(dsn) == [entry.model_dump(mode="json") for entry in plan]
+    with psycopg.connect(dsn) as conn:
+        rows = set(conn.execute("SELECT DISTINCT fault, variant, intent_id FROM harness.fault_log"))
+        assert rows == {
+            (fault, variant, None if fault == "F9" else "REFUND-1")
+            for fault, variant in expected.items()
+        }
+        if "F11" in expected:
+            amounts = conn.execute(
+                "SELECT DISTINCT body #>> '{params,arguments,amount_minor}'"
+                " FROM harness.message_log WHERE sender = 'agent-1'"
+                " AND kind = 'request' AND api = 'submit_refund'"
+            )
+            assert set(amounts) == {("4500",), ("4499",)}
