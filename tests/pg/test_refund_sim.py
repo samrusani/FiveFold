@@ -1380,6 +1380,42 @@ def test_direct_refund_status_waits_with_in_contract_f10(
     ]
 
 
+def test_delayed_refund_answer_waits_for_visibility_before_transport_delay(
+    make_refund_sim: SimFactory,
+) -> None:
+    sim = make_refund_sim(Contract.C1, credentials=(GW, "agent-1"))
+    scheduler = Scheduler()
+    log = MemoryHarnessLog()
+    transport = _refund_transport_with_f10(sim, scheduler, log, "delayed")
+
+    async def read() -> None:
+        reply = await transport.call(
+            hop="agent_sim",
+            sender="agent-1",
+            receiver="simulator",
+            api="get_refund_status",
+            body={"intent_id": "REFUND-1", "wait_ms": 400},
+            intent_id="REFUND-1",
+            timeout_ms=600,
+        )
+        answer = StatusAnswer.model_validate(reply.body)
+        assert [effect.effect_id for effect in answer.effects] == ["RF-0001"]
+        assert answer.as_of_vt == 65
+
+    async def write() -> None:
+        await scheduler.sleep(60)
+        _committed(sim.submit_refund(_refund(), caller=GW, vt=scheduler.now))
+
+    async def run() -> None:
+        scheduler.spawn("agent-1", read(), name="refund-status")
+        scheduler.spawn("refund-writer", write(), name="refund-write")
+        await scheduler.run()
+
+    asyncio.run(run())
+    assert log.messages[-1].sent_vt == 65 + 200
+    assert len(log.faults) == 2  # One activation and one outgoing answer.
+
+
 @pytest.mark.parametrize(
     ("variant", "point", "caller", "hold_ms"),
     [

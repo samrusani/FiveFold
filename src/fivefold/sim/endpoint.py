@@ -142,20 +142,20 @@ def endpoint(
             delay = points.write_received(request)
             if delay is not None:
                 return await commit_late(parsed, caller, delay)
-        started = scheduler.now
         shape = None
         if points is not None and isinstance(
             parsed, GetOrderStatus | GetReservationStatus | GetRefundStatus
         ):
             shape = points.status_answer(request)
+        answer: BaseModel
         if (
             isinstance(parsed, GetRefundStatus)
             and parsed.wait_ms > 0
-            and (shape is None or (shape.hold_ms == 0 and not shape.contract_violation))
+            and (shape is None or not shape.contract_violation)
         ):
-            return await wait_for_refund(parsed, caller, started + parsed.wait_ms, shape)
-        if shape is not None:
-            shaped: BaseModel = method(
+            answer = await wait_for_refund(parsed, caller, scheduler.now + parsed.wait_ms, shape)
+        elif shape is not None:
+            answer = method(
                 parsed,
                 caller=caller,
                 vt=scheduler.now,
@@ -163,10 +163,10 @@ def endpoint(
                 reflect_vt=shape.reflect_vt,
                 contract_violation=shape.contract_violation,
             )
-            if shape.hold_ms > 0:
-                await scheduler.sleep(shape.hold_ms)
-            return shaped
-        answer: BaseModel = method(parsed, caller=caller, vt=scheduler.now)
+        else:
+            answer = method(parsed, caller=caller, vt=scheduler.now)
+        if shape is not None and shape.hold_ms > 0:
+            await scheduler.sleep(shape.hold_ms)
         if isinstance(parsed, GetApprovalStatus) and parsed.wait_ms > 0:
             deadline = scheduler.now + parsed.wait_ms
             while (
