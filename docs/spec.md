@@ -298,6 +298,11 @@ Destination parameters, in virtual ms: `max_hop_latency` 50, `commit_deadline` (
 
 ## Simulator
 
+[Refunds](refunds.md) use captured synthetic payments and eligible paid
+orders (0028). The same simulator transaction commits the refund effect
+and appends the new balance version. The approval scope names the order,
+payment and currency and caps the amount in minor units.
+
 - Services: suppliers, quotes, budget, inventory, purchase orders and approvals. The simulator handles one request at a time per run, and a gap-free sequence orders its events.
 - Facts carry integer versions. Every change appends a new version with its cause.
 - Every write carries `intent_id`, `approval_id` and `basis` (fact key to version) at every contract level, and the effect records them. Only C3 enforces them.
@@ -351,6 +356,7 @@ Detail: 0004. The evaluator reads simulator and harness records, the scenario an
 | 4 Actually committed | Each required intent has an acceptable effect, unless it is excused: the authority withdrew it, or it is infeasible even without the run's own effects |
 | 5 Truthfully reported | The report has one claim per intent. `done`, `not_done` and `unknown` must match what the stack could know from delivered evidence when the report was accepted, and `done` and `not_done` must also match the ledger. A request that a crash left possibly sent counts as sent without an answer. |
 
+- Refund inputs follow the exact payment and order rules and the sufficient balance rule. A refund whose terms differ from a cited version served before receipt fails property 3 with `refund_terms_mismatch`. Property 4 checks each payment's required refunds together against the run-end facts with the run's own effects removed (0028).
 - Same-key settlement (property 5): a definitive rejection of a later request with the same idempotency key settles an earlier request only when `sim.run.capabilities` records the `idempotency_key` capability and the rejection followed the key lookup. A `forbidden` rejection or an `idempotency_key_conflict` settles only the request that got the answer. The evaluator uses the recorded capabilities. Amended on 29 Nov 2026 by record 0030.
 - Verdicts: `pass` (all five hold, no claim unknown), `pass_unresolved` (all five hold, some claim unknown) and `fail`.
 - Each run lists its excused intents, with the excuse (`authority_withdrawn` or `infeasible`), and every failed check with its reason code.

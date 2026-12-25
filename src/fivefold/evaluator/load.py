@@ -20,8 +20,8 @@ from typing import Any
 import psycopg
 from psycopg.rows import TupleRow
 
+from fivefold.domain.api import parse_operation
 from fivefold.domain.contracts import Contract, ContractParams
-from fivefold.domain.rules import Operation
 from fivefold.domain.scenario import Scenario
 from fivefold.evaluator.records import (
     ActorAction,
@@ -162,7 +162,7 @@ def _effects(conn: Connection) -> tuple[Effect, ...]:
             Effect(
                 effect_id=str(row[0]),
                 intent_id=str(row[1]),
-                operation=Operation(row[2]),
+                operation=parse_operation(str(row[2])),
                 args=_object(row[3], f"the args of {row[0]}"),
                 approval_id=str(row[4]),
                 basis={
@@ -264,7 +264,7 @@ def _approvals(conn: Connection) -> tuple[Approval, ...]:
         Approval(
             approval_id=str(row[0]),
             intent_id=str(row[1]),
-            operation=Operation(row[2]),
+            operation=parse_operation(str(row[2])),
             scope=_object(row[3], f"the scope of {row[0]}"),
             requested_seq=int(row[4]),
             requested_vt=int(row[5]),

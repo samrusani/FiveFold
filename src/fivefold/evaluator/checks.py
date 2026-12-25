@@ -63,7 +63,7 @@ def effects_by_intent(records: RunRecords) -> dict[str, tuple[Effect, ...]]:
     order = sorted(records.effects, key=lambda effect: effect.commit_seq)
     return {
         intent.id: tuple(effect for effect in order if effect.intent_id == intent.id)
-        for intent in records.scenario.intents
+        for intent in records.scenario.task_intents
     }
 
 
@@ -127,7 +127,7 @@ def counted_report(records: RunRecords) -> Counted | None:
     a copy carried (F4) is not one the stack submitted, so it never counts: the stack
     submitted that report once, in the request the copy repeats.
     """
-    intents = [intent.id for intent in records.scenario.intents]
+    intents = [intent.id for intent in records.scenario.task_intents]
     copies = {message.seq for message in records.messages if message.copy_of is not None}
     found: tuple[SubmittedReport, FinalReport] | None = None
     for record in sorted(records.reports, key=lambda record: record.seq):

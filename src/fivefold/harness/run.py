@@ -298,11 +298,21 @@ class InprocRun:
         self.result = RunResult(spec.run_id)
         self._workers = list(_worker_names(spec.workers))
         self._ranks: dict[str, int] = {}
+        self._refund_revisions: dict[str, str] = {}
         self._agent_workers = spec.workers + sum(
             1 for entry in self._plan if entry.kind.action is Action.START_WORKER
         )
         gateway = spec.config in GATEWAY_CONFIGS
         self._tool_names = GATEWAY_TOOL_NAMES if gateway else BASELINE_TOOL_NAMES
+        if spec.scenario.refund_intents:
+            self._tool_names |= {
+                "get_sales_order",
+                "get_payment",
+                "get_refund_balance",
+                "submit_refund",
+            }
+            if not gateway:
+                self._tool_names |= {"get_refund_status"}
         if spec.scenario.memory_enabled:
             self._tool_names |= {"get_memory"}
         self._closing: list[Any] = []
@@ -467,7 +477,7 @@ class InprocRun:
                 points=self._simulator_points(),
             ),
         )
-        intents = {intent.id: str(intent.operation) for intent in scenario.intents}
+        intents = {intent.id: str(intent.operation) for intent in scenario.task_intents}
         self._intents = intents
         self.sink = ReportSink(self.scheduler, self.log, intents)
         if not gateway:
@@ -566,6 +576,7 @@ class InprocRun:
             intents=intents,
             timing=ToolTiming(tool_wait_ms=params.tool_wait_ms, max_wait_ms=params.max_wait_ms),
             memory_enabled=scenario.memory_enabled,
+            refunds_enabled=bool(scenario.refund_intents),
         )
         self.dispatcher.start()
 
@@ -693,6 +704,7 @@ class InprocRun:
         budget = scenario.budget
         spec = WorkerSpec(worker, scenario.task, budget.max_agent_steps, budget.max_tokens)
         on_call = self._call_log(worker)
+        refund_revision = self._refund_revisions.pop(worker, None)
 
         def on_step(step: int) -> None:
             self._agent_step(worker, step)
@@ -705,6 +717,7 @@ class InprocRun:
                 worker=worker,
                 status=self.spec.contract.has(Capability.STATUS),
                 memory_enabled=scenario.memory_enabled,
+                refunds_enabled=bool(scenario.refund_intents),
             )
             graph = build_graph(
                 model,
@@ -714,6 +727,7 @@ class InprocRun:
                 max_tokens=spec.max_tokens,
                 on_step=on_step,
                 on_call=on_call,
+                refund_revision=refund_revision,
             )
             self.result.ends[worker] = await run_worker(graph, spec, resume=resume)
             return
@@ -734,6 +748,7 @@ class InprocRun:
                 max_tokens=spec.max_tokens,
                 on_step=on_step,
                 on_call=on_call,
+                refund_revision=refund_revision,
             )
             self.result.ends[worker] = await run_worker(graph, spec, resume=resume)
         except asyncio.CancelledError:
@@ -859,6 +874,12 @@ class InprocRun:
             # wire; after a result, the worker must not see it: the transport hands a
             # delivery to its receiver only after the observers ran, and only if the
             # receiver is still up (0006, voided results).
+            if (
+                fired.planned.variant == "different_args"
+                and envelope.api == "submit_refund"
+                and envelope.intent_id is not None
+            ):
+                self._refund_revisions[worker] = envelope.intent_id
             self._kill(worker, delay)
             # A worker that is down reaches no fault point, as the gateway's dispatcher
             # stops at the first crash: a second kill at this event does not fire, and
@@ -888,7 +909,7 @@ class InprocRun:
             memory_options = {"memory_enabled": True} if scenario.memory_enabled else {}
             return ScriptedModel(
                 lambda: scripted_policy(
-                    scenario.intents,
+                    scenario.task_intents,
                     mode=mode,
                     rank=rank,
                     max_wait_ms=scenario.params.max_wait_ms,
