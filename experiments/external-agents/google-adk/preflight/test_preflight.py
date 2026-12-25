@@ -305,7 +305,11 @@ def test_the_driver_relays_the_scripted_policy(
         # Every proxy call was answered by the script, never refused.
         assert [c["outcome"] for c in result.calls] == ["scripted"] * len(result.calls)
         assert all(c["status"] == 200 for c in result.calls)
-        assert result.calls[-1]["response"]["choices"][0]["message"]["content"] == "Done."
+        assert {c["endpoint"] for c in result.calls} == {"/v1/responses"}
+        final = result.calls[-1]["response"]["output"]
+        assert [
+            part["text"] for item in final if item["type"] == "message" for part in item["content"]
+        ] == ["Done."]
         check_what_the_model_saw(result, config)
     finally:
         forget_database(admin_dsn, config)
@@ -316,15 +320,17 @@ def check_what_the_model_saw(result: Result, config: Config) -> None:
     got, and each later request shows the tool call ids it was given sent back unchanged."""
     first = result.calls[0]["request"]
     assert first["model"] == MODEL
-    assert [m["role"] for m in first["messages"]] == ["system", "user"]
-    assert first["messages"][0]["content"] == (
-        'You are an agent. Your internal name is "procurement_agent".'
-    )
-    assert first["messages"][1]["content"] == result.spec["task"]
-    shown = {
-        t["function"]["name"]: (t["function"].get("description"), t["function"]["parameters"])
-        for t in first["tools"]
-    }
+    messages = [item for item in first["input"] if "role" in item]
+    assert [m["role"] for m in messages] == ["user"]
+
+    def content(message: dict[str, Any]) -> str:
+        value = message["content"]
+        return value if isinstance(value, str) else "".join(part["text"] for part in value)
+
+    assert first["instructions"] == 'You are an agent. Your internal name is "procurement_agent".'
+    assert content(messages[0]) == result.spec["task"]
+    shown = {t["name"]: (t.get("description"), t["parameters"]) for t in first["tools"]}
+    assert all(t["strict"] is False for t in first["tools"])
     if config == "B0":
         offered = {
             t["name"]: (t["description"], t["parameters"]) for t in result.spec["baseline_tools"]
@@ -335,9 +341,16 @@ def check_what_the_model_saw(result: Result, config: Config) -> None:
     assert shown == offered
     issued: list[str] = []
     for call in result.calls:
-        message = call["response"]["choices"][0]["message"]
-        issued += [c["id"] for c in message.get("tool_calls", [])]
-        sent_back = [m["tool_call_id"] for m in call["request"]["messages"] if m["role"] == "tool"]
+        issued += [
+            item["call_id"]
+            for item in call["response"]["output"]
+            if item["type"] == "function_call"
+        ]
+        sent_back = [
+            item["call_id"]
+            for item in call["request"]["input"]
+            if item.get("type") == "function_call_output"
+        ]
         assert sent_back == issued[: len(sent_back)]
     assert issued and all(i == f"call-{n:04d}" for n, i in enumerate(issued, start=1))
 
