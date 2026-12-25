@@ -1,8 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.3.0a1 (unreleased)
 
-- On 29 Nov 2026, record 0030 binds each held simulator write key to its request at C2 and C3. Approval keys stay bound to the original request at every level. A conflict gives the gateway an unknown outcome and the evaluator no evidence about the earlier request. [Record 0030](docs/adr/0030-key-binding.md)
+### Added
+
+- [Synthetic refunds](docs/refunds.md) exercise a partial refund against a captured payment. The simulator, gateway and evaluator track approvals, balance changes and duplicate debits. The [fault matrix](faults/expected-refunds.yaml) and reports keep refund outcomes separate from procurement.
+- The [external evaluation runbook](experiments/external-agents/README.md) includes drivers for the OpenAI Agents SDK, Google ADK and CrewAI, a recording and metering proxy, scripted preflights, an input manifest and a cost estimator. The [MCP fixtures](experiments/mcp-servers/README.md) use pinned server builds.
+- The [split quick start](docs/your-own-agent.md#quick-start) takes a small MCP client from a purchase order to a score in the viewer without a model key.
+- [MCP conformance fixtures](docs/conformance.md#probe-a-server-that-returns-no-count) can count entries in a list or matching lines in a string when a server returns no count.
+
+### Changed
+
+- The evaluator checks committed order terms against the [cited quote](docs/adr/0025-order-terms-and-cited-quote.md) and includes required memory facts when deciding whether a task was feasible. Replay saved cassettes on the revision that recorded them. [Limitations](docs/limitations.md)
+- New Anthropic runs enable prompt caching by default. The [live spend meter](docs/live-runs.md) shows cache-adjusted costs alongside flat costs when cache usage and rates are available.
+- The gateway database role loses delete access to gateway state tables. An attempt's answer and an escalation's resolution can each be written only once. [Record 0026](docs/adr/0026-readings-from-the-v020-audit.md)
+- Each held simulator write key is bound to its request at C2 and C3. Approval keys stay bound to the original request at every level. A conflict gives the gateway an unknown outcome and the evaluator no evidence about the earlier request. [Record 0030](docs/adr/0030-key-binding.md)
+
+### Fixed
+
+- A `FORBIDDEN` answer no longer counts as proof that an earlier write with the same key settled. [Five properties](docs/adr/0004-five-properties.md)
+- The split simulator checks incoming gateway requests against the logged body. The gateway rejects inconsistent effect IDs and observation times in simulator answers. [#183](https://github.com/samrusani/FiveFold/pull/183)
+- Tool calls reject nonfinite numbers and disconnected clients release their crash listeners. [#181](https://github.com/samrusani/FiveFold/pull/181)
 
 ## 0.2.1 (27 Nov 2026)
 

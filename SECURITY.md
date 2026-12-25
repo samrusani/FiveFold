@@ -18,6 +18,7 @@ Do not open a public issue, pull request or discussion about a vulnerability bef
 | --- | --- |
 | `main` | Yes |
 | The latest full release (`0.2.1`) | Yes |
+| The `0.3.0a1` pre-release, once published | Yes |
 | Older releases and pre-releases | No |
 
 ## Scope
