@@ -19,12 +19,14 @@ import re
 from collections.abc import Mapping
 from typing import Final
 
-from fivefold.domain.rules import BUSINESS_ARGS, CURRENCY_PATTERN, ID_PATTERN, Operation
+from fivefold.domain.api import ALL_BUSINESS_ARGS, AnyOperation, parse_operation
+from fivefold.domain.refunds import RefundOperation, payment_key
+from fivefold.domain.rules import CURRENCY_PATTERN, ID_PATTERN, Operation
 
-INTEGER_ARGS: Final = frozenset({"quantity", "unit_price_minor"})
+INTEGER_ARGS: Final = frozenset({"quantity", "unit_price_minor", "amount_minor"})
 """Business arguments that are integers: quantities, and money in minor units (item 6)."""
 
-_MINIMUM: Final[Mapping[str, int]] = {"quantity": 1, "unit_price_minor": 0}
+_MINIMUM: Final[Mapping[str, int]] = {"quantity": 1, "unit_price_minor": 0, "amount_minor": 1}
 """The smallest value of each integer argument, as in the simulator's API."""
 
 _ID: Final = re.compile(ID_PATTERN)
@@ -35,22 +37,22 @@ class InvalidArgs(ValueError):
     """A write's business arguments break the schema (refusal `invalid_args`, 0001)."""
 
 
-def operation_of(name: str) -> Operation:
+def operation_of(name: str) -> AnyOperation:
     """The write operation a tool name stands for, or `InvalidArgs`."""
     try:
-        return Operation(name)
+        return parse_operation(name)
     except ValueError:
         raise InvalidArgs(f"unknown operation {name!r}") from None
 
 
-def normalize(operation: Operation, args: Mapping[str, object]) -> dict[str, str | int]:
+def normalize(operation: AnyOperation, args: Mapping[str, object]) -> dict[str, str | int]:
     """The business arguments of a write in normal form, or `InvalidArgs`.
 
     Fields outside the operation's business arguments, such as `based_on` and `note`,
     are left out: they are volatile and not part of the key (0001, item 7, table).
     """
     normal: dict[str, str | int] = {}
-    for name in BUSINESS_ARGS[operation]:
+    for name in ALL_BUSINESS_ARGS[operation]:
         if name not in args:
             raise InvalidArgs(f"{name} is required")
         value = args[name]
@@ -73,10 +75,12 @@ def normalize(operation: Operation, args: Mapping[str, object]) -> dict[str, str
     return normal
 
 
-def target_of(operation: Operation, args: Mapping[str, str | int]) -> str:
+def target_of(operation: AnyOperation, args: Mapping[str, str | int]) -> str:
     """The resource a write acts on (0001, item 5)."""
     if operation is Operation.SUBMIT_PURCHASE_ORDER:
         return f"supplier/{args['supplier_id']}"
+    if operation is RefundOperation.SUBMIT_REFUND:
+        return payment_key(str(args["payment_id"]))
     return f"inventory/{args['warehouse_id']}/{args['sku']}"
 
 
@@ -100,7 +104,7 @@ def _check_canonical(value: object) -> None:
 
 
 def action_key(
-    task_id: str, intent_id: str, operation: Operation, args: Mapping[str, str | int]
+    task_id: str, intent_id: str, operation: AnyOperation, args: Mapping[str, str | int]
 ) -> str:
     """The action key of a write whose business arguments are already normal (0001)."""
     payload = {

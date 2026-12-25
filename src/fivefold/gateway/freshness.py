@@ -14,7 +14,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from fivefold.domain.refunds import (
+    RefundDependencyCheck,
+    RefundOperation,
+    check_refund_basis,
+    refund_dependencies,
+)
 from fivefold.domain.rules import (
+    DependencyCheck,
     FactValue,
     Operation,
     RuleKind,
@@ -35,6 +42,8 @@ class RuleFreshness:
 
     def keys(self, action: Action) -> Sequence[str]:
         """The fact keys of the action's dependencies."""
+        if action.operation == RefundOperation.SUBMIT_REFUND:
+            return [d.key for d in refund_dependencies(action.args)]
         return [
             d.key
             for d in dependencies(
@@ -45,14 +54,18 @@ class RuleFreshness:
     def check(self, action: Action, now: Mapping[str, FactNow], *, full: bool) -> BasisCheck:
         """The basis check; `full` adds the sufficient rules to the exact ones (I3)."""
         history = _History(self._store, now)
-        results = check_basis(
-            Operation(action.operation),
-            action.args,
-            action.basis,
-            history,
-            exact_only=not full,
-            memory_enabled=self._memory_enabled,
-        )
+        results: Sequence[DependencyCheck | RefundDependencyCheck]
+        if action.operation == RefundOperation.SUBMIT_REFUND:
+            results = check_refund_basis(action.args, action.basis, history, exact_only=not full)
+        else:
+            results = check_basis(
+                Operation(action.operation),
+                action.args,
+                action.basis,
+                history,
+                exact_only=not full,
+                memory_enabled=self._memory_enabled,
+            )
         exact = [r for r in results if r.dependency.kind is RuleKind.EXACT]
         sufficient = [r for r in results if r.dependency.kind is RuleKind.SUFFICIENT]
         stale = tuple(

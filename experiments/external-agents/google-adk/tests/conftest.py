@@ -101,7 +101,7 @@ def text_reply(text: str) -> dict[str, Any]:
 
 @dataclass
 class FakeModel:
-    """A chat-completions endpoint that answers from a queue and keeps every request."""
+    """A model server that answers from a queue and keeps every request."""
 
     replies: list[dict[str, Any]]
     requests: list[dict[str, Any]] = field(default_factory=list)
@@ -119,7 +119,10 @@ class FakeModel:
             return JSONResponse(reply)
 
         return Starlette(
-            routes=[Route("/episodes/{episode}/v1/chat/completions", handle, methods=["POST"])]
+            routes=[
+                Route("/episodes/{episode}/v1/chat/completions", handle, methods=["POST"]),
+                Route("/episodes/{episode}/v1/responses", handle, methods=["POST"]),
+            ]
         )
 
 

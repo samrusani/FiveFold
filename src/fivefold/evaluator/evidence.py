@@ -197,7 +197,7 @@ def stack_knowledge(records: RunRecords, t_r: int) -> dict[str, IntentKnowledge]
     sent = sent_writes(records, t_r)
     order = sorted(records.effects, key=lambda effect: effect.commit_seq)
     found: dict[str, IntentKnowledge] = {}
-    for intent in records.scenario.intents:
+    for intent in records.scenario.task_intents:
         known = tuple(
             effect.effect_id
             for effect in order
@@ -263,7 +263,7 @@ def sent_writes(records: RunRecords, t_r: int) -> list[SentWrite]:
             raise RecordsError(f"write request {message.seq} names no intent")
         key = _field(message, "idempotency_key", message.idempotency_key)
         found.append(SentWrite(message.seq, intent_id, message.api, key, message.sent_vt))
-    operations = {intent.id: str(intent.operation) for intent in records.scenario.intents}
+    operations = {intent.id: str(intent.operation) for intent in records.scenario.task_intents}
     for fault in sorted(records.faults, key=lambda fault: fault.seq):
         if fault.point != POSSIBLY_SENT_POINT or fault.seq >= t_r:
             continue

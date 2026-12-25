@@ -37,23 +37,37 @@ from fivefold.domain.api import (
     GetInventory,
     GetMemory,
     GetOrderStatus,
+    GetPayment,
     GetQuote,
+    GetRefundBalance,
+    GetRefundStatus,
     GetReservationStatus,
+    GetSalesOrder,
     ListSuppliers,
     PurchaseOrderScope,
     ReadReply,
+    RefundScope,
     Refusal,
     RequestApproval,
+    RequestRefundApproval,
     ReservationScope,
     ReserveInventory,
     StatusAnswer,
     StatusReply,
     SubmitPurchaseOrder,
+    SubmitRefund,
     WriteCommitted,
     WriteInProgress,
     WriteRejected,
     WriteRejectReason,
     WriteReply,
+    parse_operation,
+)
+from fivefold.domain.refunds import (
+    RefundFactKind,
+    RefundOperation,
+    is_refund_fact_key,
+    refund_fact_kind,
 )
 from fivefold.domain.rules import FactKind, Operation, fact_kind
 from fivefold.gateway.destination import ApprovalNow, FactNow, Unreachable
@@ -68,7 +82,16 @@ class MismatchedApproval(RuntimeError):
     """The simulator returned an approval for a different action or scope."""
 
 
-ReadRequest = GetQuote | ListSuppliers | GetBudget | GetInventory | GetMemory
+ReadRequest = (
+    GetQuote
+    | ListSuppliers
+    | GetBudget
+    | GetInventory
+    | GetMemory
+    | GetPayment
+    | GetRefundBalance
+    | GetSalesOrder
+)
 
 SERVER_ERROR = "server_error"
 """The `answer` of a reply that reports a server error instead of an answer."""
@@ -160,13 +183,21 @@ class SimClient:
 
     async def request_approval(self, action: Action) -> ApprovalNow:
         """File the action's approval request, keyed by its action id (0002)."""
-        operation = Operation(action.operation)
-        request = RequestApproval(
-            intent_id=action.intent_id,
-            operation=operation,
-            scope=scope_of(operation, action.args),
-            client_request_key=action.action_id,
-        )
+        operation = parse_operation(action.operation)
+        request: RequestApproval | RequestRefundApproval
+        if operation is RefundOperation.SUBMIT_REFUND:
+            request = RequestRefundApproval(
+                intent_id=action.intent_id,
+                scope=refund_scope_of(action.args),
+                client_request_key=action.action_id,
+            )
+        else:
+            request = RequestApproval(
+                intent_id=action.intent_id,
+                operation=operation,
+                scope=scope_of(operation, action.args),
+                client_request_key=action.action_id,
+            )
         return await self._approval(action, request)
 
     async def approval(self, action: Action, approval_id: str) -> ApprovalNow:
@@ -175,9 +206,9 @@ class SimClient:
         return await self._approval(action, request)
 
     async def _approval(
-        self, action: Action, request: RequestApproval | GetApprovalStatus
+        self, action: Action, request: RequestApproval | RequestRefundApproval | GetApprovalStatus
     ) -> ApprovalNow:
-        intent_id = request.intent_id if isinstance(request, RequestApproval) else None
+        intent_id = None if isinstance(request, GetApprovalStatus) else request.intent_id
         try:
             body = await self._call(request, str(request.api), intent_id=intent_id)
         except (TransportTimeout, TransportError) as error:
@@ -186,11 +217,16 @@ class SimClient:
         if isinstance(answer, Refusal):
             logger.warning("simulator refused the approval check: %s", answer.detail)
             raise Unreachable(f"simulator: {answer.reason}")
-        operation = Operation(action.operation)
+        operation = parse_operation(action.operation)
+        expected_scope = (
+            refund_scope_of(action.args)
+            if operation is RefundOperation.SUBMIT_REFUND
+            else scope_of(operation, action.args)
+        )
         if (
             answer.intent_id != action.intent_id
             or answer.operation != operation
-            or answer.scope != scope_of(operation, action.args)
+            or answer.scope != expected_scope
             or (
                 isinstance(request, GetApprovalStatus) and answer.approval_id != request.approval_id
             )
@@ -211,7 +247,7 @@ class SimClient:
         out with the attempt's recorded send time, `attempt.sent_vt`, which the harness's
         log gives the request too.
         """
-        operation = Operation(action.operation)
+        operation = parse_operation(action.operation)
         keyed = action.request_key is not None
         common = {
             "intent_id": action.intent_id,
@@ -221,8 +257,10 @@ class SimClient:
             "client_ref": attempt.attempt_id,
             **dict(action.args),
         }
-        request: SubmitPurchaseOrder | ReserveInventory
-        if operation is Operation.SUBMIT_PURCHASE_ORDER:
+        request: SubmitPurchaseOrder | ReserveInventory | SubmitRefund
+        if operation is RefundOperation.SUBMIT_REFUND:
+            request = SubmitRefund.model_validate(common)
+        elif operation is Operation.SUBMIT_PURCHASE_ORDER:
             request = SubmitPurchaseOrder.model_validate(common)
         else:
             request = ReserveInventory.model_validate(common)
@@ -262,9 +300,11 @@ class SimClient:
 
     async def lookup(self, action: Action) -> ProbeAnswer:
         """Which effects exist for the action's intent, and as of when (0005)."""
-        request: GetOrderStatus | GetReservationStatus
-        operation = Operation(action.operation)
-        if operation is Operation.SUBMIT_PURCHASE_ORDER:
+        request: GetOrderStatus | GetReservationStatus | GetRefundStatus
+        operation = parse_operation(action.operation)
+        if operation is RefundOperation.SUBMIT_REFUND:
+            request = GetRefundStatus(intent_id=action.intent_id)
+        elif operation is Operation.SUBMIT_PURCHASE_ORDER:
             request = GetOrderStatus(intent_id=action.intent_id)
         else:
             request = GetReservationStatus(intent_id=action.intent_id)
@@ -286,8 +326,15 @@ class SimClient:
 
 def read_request(key: str) -> ReadRequest:
     """The read that serves a fact key, such as `get_quote` for `quote/S-1/W-100`."""
-    kind = fact_kind(key)
     parts = key.split("/")
+    if is_refund_fact_key(key):
+        refund_kind = refund_fact_kind(key)
+        if refund_kind is RefundFactKind.PAYMENT:
+            return GetPayment(payment_id=parts[1])
+        if refund_kind is RefundFactKind.ORDER:
+            return GetSalesOrder(order_id=parts[1])
+        return GetRefundBalance(payment_id=parts[1])
+    kind = fact_kind(key)
     if kind is FactKind.QUOTE:
         return GetQuote(supplier_id=parts[1], sku=parts[2])
     if kind is FactKind.MEMORY:
@@ -317,6 +364,16 @@ def scope_of(
         warehouse_id=str(args["warehouse_id"]),
         sku=str(args["sku"]),
         max_quantity=int(args["quantity"]),
+    )
+
+
+def refund_scope_of(args: Mapping[str, str | int]) -> RefundScope:
+    """What an approval for exactly this refund covers (0028)."""
+    return RefundScope(
+        order_id=str(args["order_id"]),
+        payment_id=str(args["payment_id"]),
+        currency=str(args["currency"]),
+        max_amount_minor=int(args["amount_minor"]),
     )
 
 

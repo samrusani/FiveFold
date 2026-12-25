@@ -26,10 +26,14 @@ jobs:
         working-directory: experiments/external-agents/proxy
         run: uv run --locked pytest -q
 
-  check:
-    name: Lint, type check and test
+  tests:
+    name: Tests (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [replays, remaining]
     services:
       postgres:
         image: postgres:16.15
@@ -57,22 +61,38 @@ jobs:
       - name: Install the pinned Temporal CLI
         run: make temporal-setup check-temporal
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: matrix.group == 'remaining'
         with:
           distribution: temurin
           java-package: jre
           java-version: '17.0.19+10'
       - name: Verify Java and install the pinned TLC jar
+        if: matrix.group == 'remaining'
         run: |
           java -version
           make tla-setup
       - name: Lint
+        if: matrix.group == 'remaining'
         run: make lint
       - name: Type check
+        if: matrix.group == 'remaining'
         run: make typecheck
       - name: Check the bounded gateway model
+        if: matrix.group == 'remaining'
         run: make tla-ci
       - name: Test
-        run: make test
+        run: make test-${{ matrix.group }}
+
+  # Retain the required check name and fail closed if either runner did not pass.
+  check:
+    name: Lint, type check and test
+    needs: tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both test groups
+        run: test "${{ needs.tests.result }}" = success
 
   packaging:
     name: Installed wheel demo

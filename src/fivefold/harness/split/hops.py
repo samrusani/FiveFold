@@ -76,7 +76,9 @@ from fivefold.harness.transport import Envelope, Hop
 SEQ_HEADER = "fivefold-seq"
 """The header that carries a message's seq in the harness log between the services."""
 
-WRITES = frozenset({str(ApiName.SUBMIT_PURCHASE_ORDER), str(ApiName.RESERVE_INVENTORY)})
+WRITES = frozenset(
+    {str(ApiName.SUBMIT_PURCHASE_ORDER), str(ApiName.RESERVE_INVENTORY), str(ApiName.SUBMIT_REFUND)}
+)
 
 Effect = Callable[[Fired, Envelope], None]
 """Applies a fault that changes the simulator's state (F6, F7) for the message it hit."""

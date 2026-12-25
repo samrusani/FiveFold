@@ -72,7 +72,7 @@ from fivefold.harness.split.rundir import Config, RunDirError, SplitRun, read_ru
 from fivefold.harness.split.service import open_run
 from fivefold.harness.split.simulator import SimulatorService
 from fivefold.harness.transport import Envelope, Handler, Reply
-from fivefold.paths import DB_DIR
+from fivefold.paths import DB_DIR, DEV_REFUNDS
 
 pytestmark = pytest.mark.pg
 
@@ -160,11 +160,16 @@ class Split:
         return path
 
     def start(
-        self, config: Config, plan: list[dict[str, Any]], contract: Contract = Contract.C2
+        self,
+        config: Config,
+        plan: list[dict[str, Any]],
+        contract: Contract = Contract.C2,
+        *,
+        scenario_path: Path | None = None,
     ) -> SplitRun:
         return start_run(
             admin_dsn=self.admin,
-            scenario_path=self.scenario(),
+            scenario_path=self.scenario() if scenario_path is None else scenario_path,
             config=config,
             contract=contract,
             seed=7,
@@ -216,9 +221,15 @@ class Ran:
     health: list[dict[str, Any]]
 
 
-def run_split(split: Split, config: Config, plan: list[dict[str, Any]]) -> Ran:
+def run_split(
+    split: Split,
+    config: Config,
+    plan: list[dict[str, Any]],
+    *,
+    scenario_path: Path | None = None,
+) -> Ran:
     """Start a run, serve it, run the scripted agent against it, and end it."""
-    run = split.start(config, plan)
+    run = split.start(config, plan, scenario_path=scenario_path)
     services = [serve(SimulatorService(run, base_dsn=split.admin).app())]
     simulator = services[0].url
     gateway: str | None = None
@@ -244,6 +255,24 @@ def run_split(split: Split, config: Config, plan: list[dict[str, Any]]) -> Ran:
         for service in reversed(services):
             service.stop()
     return Ran(run, end, stopped_vt, health)
+
+
+@pytest.mark.parametrize("config", ["B0", "G2"])
+def test_split_refund_tools_commit_one_effect(split: Split, config: Config) -> None:
+    data = yaml.safe_load(DEV_REFUNDS.read_text(encoding="utf-8"))
+    data["params"] = {**FAST}
+    path = split.root / "refund-scenario.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    ran = run_split(split, config, [], scenario_path=path)
+    assert ran.end[0] is WorkerEnd.FINISHED
+    score = score_run(ran.run, admin_dsn=split.admin)
+    assert str(score.verdict) == "pass"
+    with psycopg.connect(make_conninfo(split.admin, dbname=ran.run.database)) as conn:
+        assert conn.execute("SELECT effect_id, operation FROM sim.effect").fetchall() == [
+            ("RF-0001", "submit_refund")
+        ]
+        if config == "G2":
+            assert conn.execute("SELECT target FROM gw.action").fetchall() == [("payment/PAY-1",)]
 
 
 def _order_plan(point: str, **extra: Any) -> list[dict[str, Any]]:
