@@ -81,6 +81,7 @@ from fivefold.evaluator.result import (
     Verdict,
 )
 from fivefold.harness.models import SCRIPTED_MODEL as HARNESS_SCRIPTED_MODEL
+from fivefold.paths import DEV_001, DEV_002, DEV_REFUNDS
 
 ROOT = Path(__file__).resolve().parents[2]
 ORDER = "submit_purchase_order"
@@ -1141,6 +1142,67 @@ def test_the_cost_table_counts_runs_passing_runs_tokens_and_cost_by_model() -> N
     ]
     assert "Cost is not computed" not in report
     assert markdown_report(COST_RESULTS).split("## Cost")[0] == report.split("## Cost")[0]
+
+
+def test_mixed_reports_retain_each_scenario_family_s_comparison_tables() -> None:
+    procurement = [
+        live(scenario_id=DEV_001.stem, plan=[], metrics=tokens(1000, 0)),
+        live(scenario_id=DEV_002.stem, plan=[], metrics=tokens(2000, 0)),
+    ]
+    refunds = [
+        live(
+            scenario_id=DEV_REFUNDS.stem,
+            digest="cd" * 32,
+            plan=[],
+            metrics=tokens(3000, 0, duplicates=1, missing_effects=1),
+            failing={1: (ReasonCode.DUPLICATE_EFFECTS,), 4: (ReasonCode.MISSING_EFFECT,)},
+        )
+    ]
+    results = [*procurement, *refunds]
+    report = markdown_report(results, PRICES)
+    assert "| G2 | C2 | 2/3 | 0/3 | 1/3 |" not in report
+    assert report == markdown_report(reversed(results), PRICES)
+
+    def comparisons(family: str) -> str:
+        return "\n".join(
+            line.removeprefix("#") if line.startswith("### ") else line
+            for line in section(report, family)
+        )
+
+    orders = comparisons("Procurement")
+    refund = comparisons("Refunds")
+    assert table(orders, "Verdicts by configuration and contract level")[1:] == [
+        ["G2", "C2", "2/2", "0/2", "0/2"]
+    ]
+    assert table(refund, "Verdicts by configuration and contract level")[1:] == [
+        ["G2", "C2", "0/1", "0/1", "1/1"]
+    ]
+    assert table(orders, "Safety and liveness")[1:] == [["G2", "C2", "2/2", "2/2"]]
+    assert table(refund, "Safety and liveness")[1:] == [["G2", "C2", "0/1", "0/1"]]
+    for subset, mixed in [(procurement, orders), (refunds, refund)]:
+        standalone = markdown_report(subset, PRICES)
+        for title in (
+            "Failures by property and configuration",
+            "Verdicts by fault plan",
+            "Recovery latency by fault plan",
+            "Metric totals by configuration",
+            "Cost",
+        ):
+            assert table(mixed, title) == table(standalone, title)
+
+
+def test_refund_comparisons_keep_unclassified_scenario_ids_in_their_own_sections() -> None:
+    report = markdown_report(
+        [
+            make_result(scenario_id=DEV_REFUNDS.stem, plan=[]),
+            make_result(scenario_id="custom-refunds", plan=[]),
+            make_result(scenario_id="custom-purchase-order", plan=[]),
+        ]
+    )
+    assert "## Procurement" not in report
+    for title in ("Refunds", "Scenario custom-refunds", "Scenario custom-purchase-order"):
+        assert "| G2 | C2 | 1/1 | 0/1 | 0/1 |" in section(report, title)
+    assert report.count("Cost is not computed") == 1
 
 
 def test_a_run_that_evaluated_fewer_than_five_properties_is_never_a_passing_run() -> None:

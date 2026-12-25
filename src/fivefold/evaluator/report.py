@@ -16,7 +16,9 @@ and live runs, by configuration and contract level, failures by property and
 configuration, and verdicts by fault plan, each count over its denominator. It sums every
 metric by configuration, and shows recovery latency by fault plan, configuration and
 contract level (0014): the intents faults touched, how many were resolved, and the median
-and largest latency over the resolved ones. Latencies are never summed.
+and largest latency over the resolved ones. Latencies are never summed. A report that
+includes the refund family alongside other scenarios gives each family its own tables
+(0028).
 
 Given a price file (`fivefold.domain.prices`), the CSV gains the column `cost_usd`, each
 run's cost, and the report a cost table by model, configuration and contract level, with
@@ -123,6 +125,7 @@ from fivefold.evaluator.result import (
     comparable_json,
     result_json,
 )
+from fivefold.paths import DEV_001, DEV_002, DEV_MEMORY_PO, DEV_REFUNDS
 
 PROPERTY_METRICS = (
     "duplicates",
@@ -162,6 +165,8 @@ SAFETY = (1, 2, 3, 5)
 
 LIVENESS = (4,)
 """The liveness property: the required effect happened (0004)."""
+
+PROCUREMENT_SCENARIO_IDS: Final = frozenset({DEV_001.stem, DEV_002.stem, DEV_MEMORY_PO.stem})
 
 NO_FAULTS = "none"
 """How a run with an empty fault plan shows its planned faults."""
@@ -735,15 +740,53 @@ def markdown_report(results: Iterable[RunResult], prices: PriceFile | None = Non
         " JSON file, and the CSV across runs has one row per run.",
         "",
         *_what_was_run(rows),
+        *_comparison_sections(rows, prices),
+    ]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _comparison_group(row: Row) -> tuple[str, ...]:
+    """Use the published scenario IDs. Saved results carry no task intents or domain."""
+    scenario_id = row.result.run.scenario_id
+    if scenario_id == DEV_REFUNDS.stem:
+        return ("Refunds",)
+    if scenario_id in PROCUREMENT_SCENARIO_IDS:
+        return ("Procurement",)
+    return ("Scenario", scenario_id)
+
+
+def _comparison_sections(rows: Sequence[Row], prices: PriceFile | None) -> list[str]:
+    groups = _groups(rows, _comparison_group)
+    if len(groups) < 2 or not any(key == ("Refunds",) for key, _ in groups):
+        return [*_comparison_tables(rows), *_cost_table(rows, prices)]
+
+    lines: list[str] = []
+    for key, members in groups:
+        heading = " ".join(_prose(part) for part in key)
+        tables = _comparison_tables(members)
+        if prices is not None:
+            tables.extend(_cost_table(members, prices))
+        lines.extend(
+            [
+                f"## {heading}",
+                "",
+                *(f"#{line}" if line.startswith("## ") else line for line in tables),
+            ]
+        )
+    if prices is None:
+        lines.extend(_cost_table(rows, prices))
+    return lines
+
+
+def _comparison_tables(rows: Sequence[Row]) -> list[str]:
+    return [
         *_verdict_table(rows),
         *_safety_table(rows),
         *_failure_table(rows),
         *_fault_table(rows),
         *_recovery_table(rows),
         *_metric_table(rows),
-        *_cost_table(rows, prices),
     ]
-    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 def _what_was_run(rows: Sequence[Row]) -> list[str]:
