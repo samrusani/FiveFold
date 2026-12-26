@@ -316,6 +316,16 @@ them. It sends only the model settings this protocol fixes. Record every
 deviation from the SDK's default, including the defaults the driver
 cannot switch off.
 
+## Stage 1. Free evaluation, 26 Dec 2026
+
+The maintainer authorized only the free runs on `v0.3.0a1`
+(`af1cc90c3f2500846de9f097bdfa2ca57b324ab4`). The [pre-run
+record](../../experiments/external-agents/pre-run-amendment.md) fixes the
+two local models, runtime, machine and server builds before collection.
+Keep results private pending review. Part 1 and every hosted Part 2
+call, including calibration, remain on hold. The proposed paid limits
+in this record have no spending authority.
+
 ### Scripted preflight
 
 At C2 and seed 7, B0 with F2 fails property 5 in each SDK checked without
