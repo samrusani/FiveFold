@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import socket
@@ -774,6 +775,58 @@ def study_databases(admin_dsn: str, prefix: str) -> list[str]:
 def drop_study_databases(admin_dsn: str, prefix: str) -> None:
     for name in study_databases(admin_dsn, prefix):
         drop_database(admin_dsn, name)
+
+
+@pytest.mark.parametrize("episode_limit", ["0.0001", "1"])
+def test_study_checks_every_episode_with_the_configured_budget(
+    admin_dsn: str,
+    db_prefix: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    episode_limit: str,
+) -> None:
+    """Run the CLI against a fake. A blocked episode keeps its recorded refusal."""
+    monkeypatch.setenv("FIVEFOLD_LIVE", "1")
+    calls = 0
+
+    def usage(messages: Sequence[BaseMessage]) -> UsageMetadata:
+        nonlocal calls
+        calls += 1
+        return fixed_usage(100, 10)(messages)
+
+    def build(model: str, params: Any) -> BaseChatModel:
+        assert model == "m" and params == {"max_tokens": 100}
+        return PolicyProvider(usage)
+
+    monkeypatch.setitem(PROVIDERS, "fake", Provider(build, frozenset({"max_tokens"})))
+    prices = write_prices(tmp_path / "prices.yaml", "1", "2")
+    budget = tmp_path / "budget.json"
+    budget.write_text(
+        json.dumps(
+            {
+                "record": "0027",
+                "amendment_date": "2026-12-26",
+                "prices_sha256": hashlib.sha256(prices.read_bytes()).hexdigest(),
+                "part_cap_usd": 1,
+                "episode_cap_usd": episode_limit,
+                "model_caps_usd": {"fake:m": 1},
+            }
+        )
+    )
+    out = tmp_path / "results"
+    args = ["--dsn", admin_dsn, "--database-prefix", db_prefix, "--out", str(out)]
+    args += ["--cells", "none", "--configs", "G2", "--contracts", "C2", "--episodes", "2"]
+    args += ["--live", "fake:m", "--spend-cap-usd", "1", "--prices", str(prices)]
+    args += ["--param", "max_tokens=100", "--part-2-budget", str(budget)]
+    assert study_main(args) == 0
+    blocked = episode_limit == "0.0001"
+    assert (calls == 0) == blocked
+    folder = out / "spend-cap" if blocked else out
+    assert len(list(folder.glob("*.json"))) == 2
+    cassettes = list((out / "cassettes").glob("*.json"))
+    assert len(cassettes) == 2
+    for cassette in cassettes:
+        assert ("fivefold_refused" in cassette.read_text()) == blocked
 
 
 def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back(

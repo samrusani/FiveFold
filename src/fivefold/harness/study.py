@@ -27,7 +27,8 @@ Its inputs:
   S+N-1. S defaults to the seed in the expected-outcome file.
 - The model: the scripted one by default, or `--live PROVIDER:MODEL` with
   `--spend-cap-usd`, `--prices` and any `--param`, as `record --live` takes them
-  (`fivefold.harness.live_options`).
+  (`fivefold.harness.live_options`). The six paid models in 0027 also need an allocation
+  (`--part-2-budget`) and an explicit output token limit.
 - `--out DIR`: the output directory. It must be new or empty, so a study never replaces
   another's files.
 - `--database-prefix` and `--keep-databases`: episode N runs in a fresh copy of the
@@ -96,6 +97,7 @@ from typing import Final
 import psycopg
 
 from fivefold.agents.live import SPEND_CAP, refusal
+from fivefold.agents.study_budget import PART_TWO_MODELS, generation_limit, load_budget
 from fivefold.agents.worker import WorkerEnd
 from fivefold.domain.contracts import Contract
 from fivefold.domain.scenario import Scenario, load_scenario_file
@@ -527,9 +529,23 @@ def run_study(
     ended. A live study stops once its spend reaches the cap: every later episode's first
     model call would be refused."""
     meter = study.model.spend if isinstance(study.model, Live) else None
+    if isinstance(study.model, Live):
+        guard = meter.study_budget if meter is not None else None
+        if guard is None and study.model.name in PART_TWO_MODELS:
+            raise ValueError("this model requires a paid study budget (0027)")
+        if guard is not None:
+            limit = generation_limit(study.model.name, study.model.params)
+            if (
+                guard.model != study.model.name
+                or type(limit) is not int
+                or limit != guard.output_limit
+            ):
+                raise ValueError("the live model or output limit differs from the study budget")
     for episode in study.episodes:
         if meter is not None and meter.reached():
             return
+        if meter is not None and meter.study_budget is not None:
+            meter.study_budget.begin_episode(episode.name)
         database = database_name(prefix, episode)
         try:
             outcome = run_episode(admin_dsn, study, episode, out=out, database=database, keep=keep)
@@ -593,6 +609,16 @@ def plan_study(args: argparse.Namespace) -> Study:
     study = Study(scenario=scenario, episodes=episodes, model=SCRIPTED, expected=expected)
     check_study(study, args.database_prefix, live_requested=args.live is not None)
     live = live_from_args(args, os.environ)
+    if live is not None and args.part_2_budget is not None:
+        assert live.spend is not None
+        live.spend.study_budget = load_budget(
+            args.part_2_budget,
+            model=live.name,
+            prices_path=args.prices,
+            prices=live.spend.prices,
+            params=live.params,
+            command_cap=live.spend.cap_usd,
+        )
     return replace(study, model=live) if live is not None else study
 
 
@@ -657,8 +683,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="admin connection string (default: FIVEFOLD_ADMIN_DSN)",
     )
     add_live_options(parser)
+    parser.add_argument(
+        "--part-2-budget", type=Path, help="approved allocation shared across paid studies (0027)"
+    )
     args = parser.parse_args(argv)
     check_live_options(parser, args)
+    if args.live in PART_TWO_MODELS and args.part_2_budget is None:
+        parser.error("this model requires --part-2-budget for paid studies (0027)")
+    if args.part_2_budget and (args.live is None or args.live.startswith("ollama:")):
+        parser.error("--part-2-budget needs a hosted --live model")
     out: Path = args.out
     try:
         study = plan_study(args)
@@ -678,6 +711,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if live is not None and live.spend is not None:
                 print(f"Model {live.name}; {live.spend.summary()}.")
         print(end_line(study, ran, out))
+        if (
+            live is not None
+            and live.spend is not None
+            and live.spend.study_budget is not None
+            and live.spend.unknown is not None
+        ):
+            return 1
     except (OSError, ValueError, MigrationError, BaselineInfrastructureError) as error:
         notes = "".join(f" ({note})" for note in getattr(error, "__notes__", ()))
         detail = " ".join(f"{error}{notes}".splitlines())
@@ -690,7 +730,7 @@ def end_line(study: Study, ran: int, out: Path) -> str:
     """How many episodes ran, where their results are, and how to report them."""
     total = len(study.episodes)
     meter = study.model.spend if isinstance(study.model, Live) else None
-    if ran < total and meter is not None and meter.unknown is not None:
+    if meter is not None and meter.unknown is not None:
         text = f"The study stopped after {ran} of {total} episodes because spend became unknown."
     elif ran < total:
         text = f"The spend cap stopped the study after {ran} of {total} episodes."
