@@ -69,9 +69,9 @@ The retry rows matter: the SDK's MCP client can replay a call in a fresh session
 - **No planning, memory or retries added by the SDK** could be seen in the record beyond those above. Parallel tool calls are not switched off: the SDK leaves `parallel_tool_calls` unset, so a real model may ask for several calls in one turn. The scripted backend answers one call per request, so the preflight does not show how the SDK runs parallel calls.
 - **The SDK's tool schemas.** B0 sends `model_json_schema()`, which carries `title` and `description` fields. The in-process agent's tools pass through LangChain's converter, which may trim them. The names, descriptions and fields are the same; the exact schema text may differ.
 
-## Not checked
+## Coverage and limits
 
-- The `Dockerfile` was not built: there is no Docker daemon here.
+- CI builds the image and checks the CLI, bundled scenario and refund matrix offline.
 - No real model ran. The preflight shows the relay, not how `gpt-6.1-sol` behaves.
 - G1 with F2 and the other fault cells were not run; the brief asked for B0, G1 and G2 without a fault and B0 and G2 with F2.
 - The two MCP behaviours under a dropped connection (new session, 404 on an old one) were not exercised.

@@ -9,6 +9,7 @@ make preflight-openai-agents preflight-google-adk preflight-crewai
 (cd experiments/external-agents/proxy && uv run --locked pytest -q)
 (cd experiments/external-agents/google-adk && uv run --locked pytest -q tests)
 uv run --locked pytest -q experiments/external-agents/test_runbook.py
+bash experiments/external-agents/check-images.sh
 ```
 
 Before collecting data, freeze the split plans, driver image digests, model
@@ -19,14 +20,18 @@ names the local machine, the second local model and the common SDK effort.
 
 ## Prepare the manifest and estimate spend
 
-Run `runbook.py manifest` with one `--model PROVIDER:MODEL` per model, one
-`--scenario PATH` per scenario and one `--split-plan PATH` per frozen plan.
-Use `--preflight` for a clean untagged checkout and label its output as a
-preflight. The command writes JSON to stdout with the tag, full commit,
+Run `runbook.py manifest` with one `--model PROVIDER:MODEL` per model.
+The default scenario is `dev-001-single-po`. Use `--scenario PATH` to
+select each scenario explicitly. For Part 1, `--part-1-plans` freezes all
+13 [plan files](plans/). For a custom set, repeat `--split-plan PATH`
+instead. Use the example below on a clean untagged checkout. It writes
+a preflight manifest. For an authorized study on the exact `v0.3.0a1`
+commit, remove `--preflight` and save the measured manifest separately.
+The command writes JSON to stdout with the tag, full commit,
 scenario digests, driver lock hashes, CrewAI MCP limits per scenario, model IDs,
 upstream server commits and the dated price file hash. Keep the image,
-local model and runtime digests with it. Set `PLAN` to a tracked path
-relative to the repository root. Each plan is a YAML list of fault entries
+local model and runtime digests with it. Use tracked paths relative
+to the repository root. Each plan is a YAML list of fault entries
 (`[]` for a control). The manifest checks the entries against the split
 topology for each listed scenario. At startup the harness also checks
 the chosen configuration and contract.
@@ -34,7 +39,7 @@ the chosen configuration and contract.
 ```sh
 uv run --locked python experiments/external-agents/runbook.py manifest \
   --prices prices/api-2026-11-29.yaml --model openai:gpt-6.1-sol \
-  --split-plan "$PLAN" > "$MANIFEST"
+  --preflight --part-1-plans > "$MANIFEST"
 uv run --locked python experiments/external-agents/runbook.py estimate \
   --prices prices/api-2026-11-29.yaml --model openai:gpt-6.1-sol \
   --input-tokens "$INPUT" --output-tokens "$OUTPUT" \
@@ -51,6 +56,22 @@ three no-fault C2 episodes at seed 7 for each SDK or paid Part 2 model.
 It counts against the cap and stays out of the analysis.
 
 ## Part 1. Frameworks
+
+For each episode, set `PLAN` to **one** file from the manifest, for example
+`experiments/external-agents/plans/f2-gw_sim.yaml` for G2 with a lost answer.
+Use these eight families for each of B0, G1 and G2 at C0 through C3 with
+seeds 7, 8 and 9. This gives 288 episodes per SDK.
+
+| Family | B0 | G1 and G2 |
+| --- | --- | --- |
+| Control | `control.yaml` | `control.yaml` |
+| F2 lost answer | `f2-agent_sim.yaml` | `f2-gw_sim.yaml` |
+| F4 request copy | `f4-agent_sim.yaml` | `f4-gw_sim.yaml` |
+| F5 in contract | `f5-in-contract.yaml` | `f5-in-contract.yaml` |
+| F5 beyond deadline | `f5-beyond-deadline.yaml` | `f5-beyond-deadline.yaml` |
+| F6 late | `f6-late-agent_sim.yaml` | `f6-late-gw_sim.yaml` |
+| F7 late price rise | `f7-late-price-up-agent_sim.yaml` | `f7-late-price-up-gw_sim.yaml` |
+| F12 request loss | `f12-agent_sim.yaml` | `f12-gw_sim.yaml` |
 
 For each episode, set `COMPOSE_PROJECT_NAME` to a new project name so the
 database and run volume are fresh. Run one stack at a time. Build from

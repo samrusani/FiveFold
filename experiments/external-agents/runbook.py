@@ -23,6 +23,17 @@ TAG = "v0.3.0a1"
 DRIVERS = ("openai-agents", "google-adk", "crewai")
 MCP_PIN = "c799c8552b0f27b7a33a7b9233773da144dddcf5"
 DEFAULT_SCENARIO = Path("scenarios/dev/dev-001-single-po.yaml")
+# ADR 0027. List the required files explicitly so a missing family fails the freeze.
+PART_ONE_PLANS = (
+    "control",
+    "f5-in-contract",
+    "f5-beyond-deadline",
+    *(
+        f"{family}-{hop}"
+        for family in ("f2", "f4", "f6-late", "f7-late-price-up", "f12")
+        for hop in ("agent_sim", "gw_sim")
+    ),
+)
 
 
 def git(*args: str) -> str:
@@ -151,7 +162,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     make.add_argument("--prices", type=Path, required=True)
     make.add_argument("--model", type=model_id, action="append", required=True)
     make.add_argument("--scenario", type=Path, action="append")
-    make.add_argument("--split-plan", type=Path, action="append", default=[])
+    plans = make.add_mutually_exclusive_group()
+    plans.add_argument("--split-plan", type=Path, action="append", default=[])
+    plans.add_argument(
+        "--part-1-plans", action="store_true", help="freeze the complete ADR 0027 Part 1 plan set"
+    )
     make.add_argument("--preflight", action="store_true", help="allow an untagged checkout")
     cost = commands.add_parser("estimate", help="project spend from measured token counts")
     cost.add_argument("--prices", type=Path, required=True)
@@ -164,6 +179,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     cost.add_argument("--calibration-episodes", type=int, required=True)
     cost.add_argument("--planned-episodes", type=int, required=True)
     args = parser.parse_args(argv)
+    if args.command == "manifest" and args.part_1_plans:
+        folder = Path("experiments/external-agents/plans")
+        args.split_plan = [folder / f"{name}.yaml" for name in PART_ONE_PLANS]
     try:
         output = manifest(args) if args.command == "manifest" else estimate(args)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

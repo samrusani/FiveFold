@@ -1,11 +1,12 @@
 # Changelog
 
-## 0.3.0a1 (unreleased)
+## 0.3.0a1 (26 Dec 2026)
 
 ### Added
 
 - [Synthetic refunds](docs/refunds.md) exercise a partial refund against a captured payment. The simulator, gateway and evaluator track approvals, balance changes and duplicate debits. The [fault matrix](faults/expected-refunds.yaml) and reports keep refund outcomes separate from procurement.
 - The [external evaluation runbook](experiments/external-agents/README.md) includes drivers for the OpenAI Agents SDK, Google ADK and CrewAI, a recording and metering proxy, scripted preflights, an input manifest and a cost estimator. The [MCP fixtures](experiments/mcp-servers/README.md) use pinned server builds.
+- `manifest --part-1-plans` records all 13 [split plans](experiments/external-agents/plans/) for the eight Part 1 fault families. CI checks the plans against the expected cells and starts each of the three driver images offline.
 - The [split quick start](docs/your-own-agent.md#quick-start) takes a small MCP client from a purchase order to a score in the viewer without a model key.
 - [MCP conformance fixtures](docs/conformance.md#probe-a-server-that-returns-no-count) can count entries in a list or matching lines in a string when a server returns no count.
 
@@ -18,6 +19,7 @@
 
 ### Fixed
 
+- The OpenAI Agents driver image includes the refund matrix required to install FiveFold. Its example loads the scenario from the path inside the image.
 - A `FORBIDDEN` answer no longer counts as proof that an earlier write with the same key settled. [Five properties](docs/adr/0004-five-properties.md)
 - The split simulator checks incoming gateway requests against the logged body. The gateway rejects inconsistent effect IDs and observation times in simulator answers. [#183](https://github.com/samrusani/FiveFold/pull/183)
 - Tool calls reject nonfinite numbers and disconnected clients release their crash listeners. [#181](https://github.com/samrusani/FiveFold/pull/181)

@@ -1,13 +1,12 @@
-# The OpenAI Agents SDK driver (record 0027, Part 1). Not built or run in the session that
-# wrote it: there was no Docker daemon. Build from the repository root, because the driver
-# depends on FiveFold by path:
+# The OpenAI Agents SDK driver (record 0027, Part 1). Build from the repository root
+# because the driver depends on FiveFold by path.
 #
 #   docker build -f experiments/external-agents/openai-agents/Dockerfile -t fivefold-driver-openai-agents .
 #
 # Run it on the `fivefold-agent` network, with the proxy's episode URL and the gateway:
 #
 #   docker run --rm --network fivefold-agent fivefold-driver-openai-agents \
-#       --scenario /app/scenarios/dev/dev-001-single-po.yaml --config G2 --contract C2 \
+#       --scenario /fivefold/scenarios/dev/dev-001-single-po.yaml --config G2 --contract C2 \
 #       --model gpt-6.1-sol --model-base-url http://proxy:8765/episodes/EP-1/v1 \
 #       --gateway-url http://gateway:8000/mcp
 FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
@@ -29,7 +28,7 @@ COPY --chown=driver:driver pyproject.toml README.md LICENSE /fivefold/
 COPY --chown=driver:driver src /fivefold/src
 COPY --chown=driver:driver db /fivefold/db
 COPY --chown=driver:driver scenarios/dev /fivefold/scenarios/dev
-COPY --chown=driver:driver faults/expected.yaml faults/expected-f8.yaml /fivefold/faults/
+COPY --chown=driver:driver faults/expected.yaml faults/expected-f8.yaml faults/expected-refunds.yaml /fivefold/faults/
 
 # The locked set first, so a code change reuses the layer. The path in `[tool.uv.sources]` is
 # relative to the project, so the project sits at /fivefold/experiments/external-agents/openai-agents.
