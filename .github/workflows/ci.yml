@@ -14,7 +14,7 @@ jobs:
   experiments:
     name: External-agent experiments
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -22,11 +22,22 @@ jobs:
           python-version: "3.12"
       - name: Install uv
         run: pip install uv==0.13.8
+      - name: Check the project and experiment locks
+        run: |
+          for project in . experiments/external-agents/{crewai,google-adk,openai-agents,proxy}; do
+            uv lock --check --project "$project"
+          done
       - name: Test the metering proxy
         working-directory: experiments/external-agents/proxy
         run: uv run --locked pytest -q
       - name: Test the offline runbook
-        run: uv run --locked pytest -q experiments/external-agents/test_runbook.py
+        run: |
+          uv run --locked pytest -q experiments/external-agents/test_runbook.py
+          uv run --locked python experiments/external-agents/runbook.py manifest \
+            --preflight --part-1-plans --prices prices/api-2026-11-29.yaml \
+            --model openai:gpt-6.1-sol > "$RUNNER_TEMP/part-1-preflight.json"
+      - name: Build all three drivers and check their entry points offline
+        run: bash experiments/external-agents/check-images.sh
 
   tests:
     name: Tests (${{ matrix.group }})

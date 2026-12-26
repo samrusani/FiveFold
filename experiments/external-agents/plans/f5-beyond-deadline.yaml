@@ -1,0 +1,9 @@
+- fault: F5
+  variant: beyond_deadline
+  at:
+    point: sim.write.received
+    match:
+      api: submit_purchase_order
+    occurrence: 1
+  params:
+    delay_ms: 20000

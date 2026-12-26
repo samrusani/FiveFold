@@ -3,8 +3,7 @@
 #   docker build -t fivefold-driver-crewai experiments/external-agents/crewai
 #
 # The image holds the driver and the full locked set of its dependencies, and no FiveFold
-# package. It needs the scenario file, which `docker run` mounts. Not built in the
-# environment that wrote it (no Docker daemon there): the first build is its first test.
+# package. It needs the scenario file, which `docker run` mounts.
 FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
 
 RUN pip install --no-cache-dir uv==0.13.8 \

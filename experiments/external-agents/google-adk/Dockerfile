@@ -1,5 +1,4 @@
-# The Google ADK driver's image (record 0027, Part 1). Not built or run in this sprint: there
-# is no Docker daemon in the build environment.
+# The Google ADK driver's image (record 0027, Part 1).
 #
 # Build from this directory:
 #   docker build -t fivefold-adk-driver .
