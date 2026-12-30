@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0a2 (unreleased)
+
+### Added
+
+- [Study diagnostics](docs/study-diagnostics.md) distinguish tool calls, accepted proposals, triggered faults, effects and final reports. They leave the five scores unchanged.
+- [Optional recovery guidance](docs/live-runs.md#recovery-guidance) describes required reads, bounded status checks and safe retries. Playback and branching use the recorded guidance version.
+- [Offline provider checks](docs/provider-tool-schemas.md) inspect tool definitions sent by the pinned adapters. Guided Google B0 requests preserve the write basis as a map.
+
+### Fixed
+
+- On a C3 precondition failure, the gateway returns validated stale facts from the destination in the write result and subsequent action status. Approval failures alone supply no stale facts.
+- [Paid study controls](experiments/external-agents/README.md#paid-part-2-controls) reserve the next call against the command, model and episode limits before dispatch. An uncertain charge stays reserved across restarts. A missing ledger stops the study.
+- Branching from a recording with prompt caching enabled can use a different cache setting while preserving the original run settings and tool guidance.
+
 ## 0.3.0a1 (26 Dec 2026)
 
 ### Added

@@ -142,7 +142,9 @@ The gateway is a research design, not hardened for production ([SECURITY.md](SEC
 
 Version 0.2.1 is the latest full release. Install it with `pip install fivefold`. [PyPI](https://pypi.org/project/fivefold/0.2.1/)
 
-The source tree for 0.3.0a1 adds [synthetic refunds](docs/refunds.md). A lost reply can leave an agent unsure whether a refund went through. The new scenario checks whether retrying debits the payment twice and whether the agent reports the outcome correctly.
+The source tree targets 0.3.0a2. It preserves stale fact details on conditional write failures and adds [study diagnostics](docs/study-diagnostics.md), optional [tool guidance](docs/live-runs.md) and [persistent study budgets](experiments/external-agents/README.md#paid-part-2-controls). The version change in source does not publish a release.
+
+The [0.3.0a1 pre-release](https://pypi.org/project/fivefold/0.3.0a1/) added [synthetic refunds](docs/refunds.md). A lost reply can leave an agent unsure whether a refund went through. The scenario checks whether retrying debits the payment twice and whether the agent reports the outcome correctly.
 
 The [external evaluation runbook](experiments/external-agents/README.md) covers the OpenAI Agents SDK, Google ADK and CrewAI. The drivers and their locked environments live in the repository. The scripted checks use no provider key. [Changelog](CHANGELOG.md)
 
