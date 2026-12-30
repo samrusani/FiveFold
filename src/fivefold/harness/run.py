@@ -191,6 +191,10 @@ BASELINE_TOOL_NAMES = frozenset(
 )
 
 
+ENHANCED_GUIDANCE = "recovery-v1"
+"""Version of the optional model-facing tool descriptions, recorded for replay."""
+
+
 @dataclass(frozen=True)
 class RunSpec:
     """What to run: `plan` defaults to the scenario's fault plan. A plan is a list of
@@ -206,6 +210,7 @@ class RunSpec:
     model: ModelSpec = SCRIPTED
     """The model adapter: scripted, scripted with recording, replay, live, or a branch's
     (0009)."""
+    enhanced_guidance: bool = False
 
     @property
     def parent(self) -> Parent | None:
@@ -324,9 +329,13 @@ class InprocRun:
             "agent_workers": self._agent_workers,
         }
         """The values the run uses, as `harness.run.params` records them (0009)."""
+        if spec.enhanced_guidance:
+            if spec.config not in ORIGINAL_CONFIGS:
+                raise ValueError("enhanced tool guidance requires B0, G1 or G2")
+            self._params["tool_guidance"] = ENHANCED_GUIDANCE
         if isinstance(spec.model, Branch):
             _check_branch(spec, self._params, spec.model.parent.run)
-        self.models = RunModels(spec.model)
+        self.models = RunModels(spec.model, enhanced_guidance=spec.enhanced_guidance)
         if self.models.prompt_cache is not None:
             self._params["model"] = {"prompt_cache": self.models.prompt_cache}
         self._model_calls = 0
@@ -718,6 +727,7 @@ class InprocRun:
                 status=self.spec.contract.has(Capability.STATUS),
                 memory_enabled=scenario.memory_enabled,
                 refunds_enabled=bool(scenario.refund_intents),
+                enhanced_guidance=self.spec.enhanced_guidance,
             )
             graph = build_graph(
                 model,
@@ -739,7 +749,9 @@ class InprocRun:
         )
         try:
             listed = await connection.list_tools()
-            tools = gateway_tools(connection, listed, self.timeouts)
+            tools = gateway_tools(
+                connection, listed, self.timeouts, enhanced_guidance=self.spec.enhanced_guidance
+            )
             graph = build_graph(
                 model,
                 tools,
@@ -992,7 +1004,7 @@ def _check_branch(spec: RunSpec, params: Mapping[str, object], parent: RunHeader
     """Refuse a branch that would not run its parent's run (0009): the same scenario, with
     the same digest, configuration, contract level, seed and topology, and the same
     values, which hold the fault plan with the parameters drawn from the seed, and the
-    workers. Otherwise the branch would name a parent it does not continue."""
+    workers. Model settings can change at the branch point."""
     scenario = spec.scenario
     mine: dict[str, object] = {
         "scenario_id": scenario.id,
@@ -1001,9 +1013,11 @@ def _check_branch(spec: RunSpec, params: Mapping[str, object], parent: RunHeader
         "contract": str(spec.contract),
         "seed": spec.seed,
         "topology": "inproc",
-        "params": plain_object(params, "the run's params"),
     }
     differ = [name for name, value in mine.items() if getattr(parent, name) != value]
+    parent_run_params = {key: value for key, value in parent.params.items() if key != "model"}
+    if parent_run_params != plain_object(params, "the run's params"):
+        differ.append("params")
     if differ:
         raise ValueError(
             f"a branch runs its parent's run, but it differs from {parent.run_id} in"

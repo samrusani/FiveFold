@@ -29,6 +29,8 @@ Its inputs:
   `--spend-cap-usd`, `--prices` and any `--param`, as `record --live` takes them
   (`fivefold.harness.live_options`). The six paid models in 0027 also need an allocation
   (`--part-2-budget`) and an explicit output token limit.
+- `--enhanced-guidance`: opt into versioned tool descriptions for a separate live
+  study. The cassette records the selected variant for playback.
 - `--out DIR`: the output directory. It must be new or empty, so a study never replaces
   another's files.
 - `--database-prefix` and `--keep-databases`: episode N runs in a fresh copy of the
@@ -62,6 +64,8 @@ Its outputs, in DIR:
   original run's database, so it needs the episode's database kept. The report reads only
   the `.json` files directly in DIR, so it never reads a cassette.
 - `spend-cap/CELL-seed-SEED.json`: the result of an episode the spend cap cut short.
+- `diagnostics/CELL-seed-SEED.json`: episode evidence counts and execution status
+  for troubleshooting. The evaluator's report ignores this directory.
 
 A live study is refused before it touches any database unless the environment sets
 `FIVEFOLD_LIVE=1`, the spend cap is above 0 USD, and the price file prices the model. One
@@ -85,6 +89,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
 import re
 import sys
@@ -127,6 +132,11 @@ from fivefold.harness.migrations import (
 from fivefold.harness.models import SCRIPTED, Live, ModelSpec
 from fivefold.harness.registry import forget
 from fivefold.harness.run import CONFIGS, ORIGINAL_CONFIGS, Config, InprocRun, RunSpec, run_plan
+from fivefold.harness.study_diagnostics import (
+    episode_diagnostics,
+    save_diagnostics,
+    unavailable_diagnostics,
+)
 from fivefold.paths import DB_DIR, DEV_001, DEV_REFUNDS, EXPECTED, EXPECTED_F8, EXPECTED_REFUNDS
 from fivefold.recorder.cassette import Cassette, response_message
 
@@ -322,6 +332,7 @@ class Study:
     model: ModelSpec
     expected: Expected
     """The expected outcomes, which name the cells; they apply when they cover the scenario."""
+    enhanced_guidance: bool = False
 
     def describe(self) -> str:
         """The study in one line: its scenario, model, episodes, cells and seeds."""
@@ -469,6 +480,32 @@ def refused_calls(cassette: Cassette) -> int:
     )
 
 
+def _episode_diagnostic_data(
+    dsn: str, spec: RunSpec, run: InprocRun | None, error: Exception | None = None
+) -> dict[str, object]:
+    evaluation = None if run is None else run.result.evaluation
+    try:
+        return episode_diagnostics(
+            dsn,
+            spec,
+            evaluation=evaluation,
+            ends={} if run is None else run.result.ends,
+            cassette=None if run is None else run.models.cassette,
+            live=isinstance(spec.model, Live),
+            error=error,
+        )
+    except Exception:
+        # A diagnostic read cannot replace an episode's result or its original error.
+        return unavailable_diagnostics(evaluation, error)
+
+
+def _write_episode_diagnostics(out: Path, filename: str, data: dict[str, object]) -> None:
+    try:
+        save_diagnostics(out, filename, data)
+    except OSError:
+        logging.getLogger(__name__).warning("could not write episode diagnostics")
+
+
 def run_episode(
     admin_dsn: str, study: Study, episode: Episode, *, out: Path, database: str, keep: bool
 ) -> Outcome:
@@ -480,20 +517,31 @@ def run_episode(
     Raises `ValueError` when `database` already exists: it is someone else's, so it is
     neither replaced nor dropped, and its registry row stays.
     """
-    spec = episode.spec(study.scenario, study.model)
+    spec = replace(
+        episode.spec(study.scenario, study.model), enhanced_guidance=study.enhanced_guidance
+    )
     try:
         created = create_run_database(admin_dsn, database, DB_DIR / "migrations")
     except DatabaseExists:
         raise ValueError(taken(database)) from None
+    filename = f"{episode.name}.json"
+    run: InprocRun | None = None
     try:
         run = InprocRun(spec, created.dsn, admin_dsn=admin_dsn)
         asyncio.run(run.execute())
+    except Exception as error:
+        _write_episode_diagnostics(
+            out, filename, _episode_diagnostic_data(created.dsn, spec, run, error)
+        )
+        raise
+    else:
+        diagnostic = _episode_diagnostic_data(created.dsn, spec, run)
     finally:
         if not keep:
             drop_own_database(admin_dsn, created)
-    evaluation = run.result.evaluation
-    if evaluation is None:
+    if run is None or run.result.evaluation is None:
         raise RuntimeError(f"episode {episode.name} was not evaluated")
+    evaluation = run.result.evaluation
     ends = dict(run.result.ends)
     cassette: Cassette | None = None
     if isinstance(spec.model, Live):
@@ -503,13 +551,14 @@ def run_episode(
     refused = 0 if cassette is None else refused_calls(cassette)
     folder = out / SPEND_CAP_DIR if refused else out
     folder.mkdir(parents=True, exist_ok=True)
-    result = folder / f"{episode.name}.json"
+    result = folder / filename
     result.write_bytes(result_json(evaluation).encode("utf-8"))
     saved: Path | None = None
     if cassette is not None:
         (out / CASSETTES).mkdir(parents=True, exist_ok=True)
-        saved = out / CASSETTES / f"{episode.name}.json"
+        saved = out / CASSETTES / filename
         cassette.save(saved)
+    _write_episode_diagnostics(out, filename, diagnostic)
     return Outcome(
         episode=episode,
         evaluation=evaluation,
@@ -606,7 +655,13 @@ def plan_study(args: argparse.Namespace) -> Study:
     )
     first = expected.seed if args.seed is None else args.seed
     episodes = study_episodes(cells, study_seeds(first, args.episodes))
-    study = Study(scenario=scenario, episodes=episodes, model=SCRIPTED, expected=expected)
+    study = Study(
+        scenario=scenario,
+        episodes=episodes,
+        model=SCRIPTED,
+        expected=expected,
+        enhanced_guidance=getattr(args, "enhanced_guidance", False),
+    )
     check_study(study, args.database_prefix, live_requested=args.live is not None)
     live = live_from_args(args, os.environ)
     if live is not None and args.part_2_budget is not None:
@@ -684,10 +739,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     add_live_options(parser)
     parser.add_argument(
+        "--enhanced-guidance",
+        action="store_true",
+        help="use versioned tool guidance for a separate live study",
+    )
+    parser.add_argument(
         "--part-2-budget", type=Path, help="approved allocation shared across paid studies (0027)"
     )
     args = parser.parse_args(argv)
     check_live_options(parser, args)
+    if args.enhanced_guidance and args.live is None:
+        parser.error("--enhanced-guidance requires --live")
     if args.live in PART_TWO_MODELS and args.part_2_budget is None:
         parser.error("this model requires --part-2-budget for paid studies (0027)")
     if args.part_2_budget and (args.live is None or args.live.startswith("ollama:")):

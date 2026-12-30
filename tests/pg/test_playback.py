@@ -32,7 +32,7 @@ from fivefold.harness.models import Replay
 from fivefold.harness.run import CONFIGS, Config, InprocRun, RunSpec
 from fivefold.recorder.__main__ import main
 from fivefold.recorder.cassette import Cassette
-from fivefold.recorder.playback import PlaybackError, compare, play, record, records
+from fivefold.recorder.playback import PlaybackError, compare, play, record, records, replay_spec
 
 pytestmark = pytest.mark.pg
 
@@ -69,6 +69,27 @@ def dearer_quote(dev_data: dict[str, Any]) -> Scenario:
     """dev-001 with S-1's quote at 5.45 USD a unit instead of 5.40: still the cheapest."""
     dev_data["facts"]["quote/S-1/W-100"]["unit_price_minor"] = 545
     return scenario_from_data(dev_data)
+
+
+@pytest.mark.parametrize("config", ["B0", "G1", "G2"])
+def test_recorded_tool_guidance_replays_with_the_matching_descriptions(
+    run_database: Callable[[str], str], config: Config
+) -> None:
+    normal = demo_1_spec(config, 7)
+    original = run_database("guided_rec")
+    _, default = record(normal, run_database("unguided_rec"))
+    _, guided = record(replace(normal, enhanced_guidance=True), original)
+    assert "tool_guidance" not in default.run.params
+    assert guided.run.params["tool_guidance"] == "recovery-v1"
+    assert guided.calls[0].request != default.calls[0].request
+    assert play(
+        guided, normal.scenario, original=original, replay=run_database("guided_play")
+    ).matches
+    unknown = guided.run.model_copy(
+        update={"params": {**guided.run.params, "tool_guidance": "future"}}
+    )
+    with pytest.raises(PlaybackError, match="unknown tool guidance"):
+        replay_spec(guided.model_copy(update={"run": unknown}), normal.scenario)
 
 
 def first_difference(recorded: Cassette, changed: Cassette) -> int:
