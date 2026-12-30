@@ -406,12 +406,15 @@ class Answer:
     answer_class: AnswerClass
     reason: Reason
     effect_id: str | None = None
+    stale: tuple[StaleFact, ...] = ()
 
     def __post_init__(self) -> None:
         if self.reason not in ANSWER_REASONS[self.answer_class]:
             raise ValueError(f"a {self.answer_class} answer cannot have reason {self.reason}")
         if (self.answer_class is AnswerClass.COMMITTED) != (self.effect_id is not None):
             raise ValueError("an effect id comes with committed answers and only with them")
+        if self.stale and self.reason is not Reason.PRECONDITION_FAILED:
+            raise ValueError("stale details require a destination precondition failure")
 
 
 @dataclass(frozen=True)

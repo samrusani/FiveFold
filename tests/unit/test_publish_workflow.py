@@ -70,6 +70,9 @@ def test_the_build_checks_the_tag_and_runs_demo_1_from_the_installed_wheel() -> 
     [
         ("0.3.0a1", True, "v0.3.0a1", 0),
         ("0.3.0a1", False, "v0.3.0a1", 1),
+        ("0.3.0a2", True, "v0.3.0a2", 0),
+        ("0.3.0a2", False, "v0.3.0a2", 1),
+        ("0.3.0a2", True, "v0.3.0a1", 1),
         ("0.3.0", True, "v0.3.0", 1),
         ("0.3.0", False, "v0.3.0", 0),
         ("0.3.0", None, "v0.3.0", 1),

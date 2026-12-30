@@ -676,7 +676,10 @@ def answer(
         confirmed, event = _move(view, _S.CONFIRMED, Reason.COMMITTED, vt, details)
         return Change(replace(confirmed, effect_id=effect_id), (event,), attempt=answered)
     if result.answer_class is AnswerClass.REJECTED:
-        failed, event = _move(view, _S.FAILED, result.reason, vt, {"attempt_no": attempt_no})
+        failure_details: dict[str, object] = {"attempt_no": attempt_no}
+        if result.stale:
+            failure_details["stale"] = result.stale
+        failed, event = _move(view, _S.FAILED, result.reason, vt, failure_details)
         return Change(failed, (event,), attempt=answered)
     return _enter_unknown(view, result.reason, vt, settings, answered)
 
@@ -812,7 +815,9 @@ def result_for(view: ActionView) -> ActionResult:
     if not isinstance(last.reason, Reason):
         raise AssertionError(f"transition {last.seq} has a note reason")
     stale: tuple[StaleFact, ...] = ()
-    if action.state is _S.REJECTED and last.reason is Reason.STALE_INPUT:
+    if (action.state is _S.REJECTED and last.reason is Reason.STALE_INPUT) or (
+        action.state is _S.FAILED and last.reason is Reason.PRECONDITION_FAILED
+    ):
         found = last.details.get("stale", ())
         if isinstance(found, tuple):
             stale = tuple(item for item in found if isinstance(item, StaleFact))

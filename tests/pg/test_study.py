@@ -30,10 +30,13 @@ from fivefold.evaluator.__main__ import main as report
 from fivefold.evaluator.report import load_result, planned_faults
 from fivefold.harness import study as study_module
 from fivefold.harness.cells import load_expected
+from fivefold.harness.fault_effects import FaultEffectError
 from fivefold.harness.migrations import create_database, drop_database, registry_database
 from fivefold.harness.registry import RegistryEntry, forget, register
+from fivefold.harness.run import InprocRun
 from fivefold.harness.study import Study
 from fivefold.harness.study import main as study_main
+from fivefold.harness.study_diagnostics import DIAGNOSTICS, FORMAT
 
 pytestmark = pytest.mark.pg
 
@@ -103,7 +106,7 @@ def test_the_study_saves_one_result_per_episode_named_for_its_cell_and_seed(
     study: tuple[Path, str],
 ) -> None:
     out, _ = study
-    assert sorted(path.name for path in out.iterdir()) == sorted(f"{e}.json" for e in EPISODES)
+    assert sorted(path.name for path in out.glob("*.json")) == sorted(f"{e}.json" for e in EPISODES)
     for name in EPISODES:
         result = load_result(out / f"{name}.json")
         run = result.run
@@ -119,6 +122,56 @@ def test_the_study_saves_one_result_per_episode_named_for_its_cell_and_seed(
         plan = planned_faults(result)
         assert plan is not None
         assert [entry.fault for entry in plan] == ([] if fault == "none" else [fault])
+
+
+def test_diagnostics_record_evidence_separately_from_the_outcome(study: tuple[Path, str]) -> None:
+    out, _ = study
+    files = sorted((out / DIAGNOSTICS).glob("*.json"))
+    assert [path.stem for path in files] == sorted(EPISODES)
+    for path in files:
+        data = json.loads(path.read_text())
+        cell = path.stem.rpartition("-seed-")[0]
+        assert data["format"] == FORMAT
+        assert data["collection"] == "available", cell
+        assert data["execution"] == "scored"
+        assert data["cassette"]["state"] == "not_recorded"
+        assert data["workers"] == {"budget": 0, "errors": 0, "finished": 1, "model_timeouts": 0}
+        assert data["agent_tools"]["fact_reads_delivered_by_tool"]["get_quote"] >= 1
+        assert data["destination"]["effects_committed"] >= 1
+        assert data["reports"]["counted"] is True
+        assert data["reports"]["recorded_valid"] >= 1
+        if cell.startswith("none-"):
+            assert data["faults_planned"] == data["faults_fired"] == []
+            assert data["destination"]["writes_sent"] == 1
+            assert data["destination"]["effects_committed"] == 1
+            if cell.endswith("B0"):
+                assert data["gateway_proposals"] is None
+            else:
+                assert data["gateway_proposals"]["admitted"] == 1
+        else:
+            assert [entry["fault"] for entry in data["faults_planned"]] == ["F2"]
+            assert [entry["fault"] for entry in data["faults_fired"]] == ["F2"]
+
+
+def test_diagnostics_preserve_an_aborted_episode_and_its_original_error(
+    admin_dsn: str, db_prefix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*args: object) -> None:
+        raise FaultEffectError("private fault details")
+
+    monkeypatch.setattr(InprocRun, "execute", fail)
+    out = tmp_path / "abort"
+    prefix = f"{db_prefix}_diagnostic_abort"
+    with pytest.raises(FaultEffectError, match="private fault details"):
+        run_study(admin_dsn, out, prefix, ["--cells", "none-C2-G2"])
+    assert not list(out.glob("*.json"))
+    text = (out / DIAGNOSTICS / "none-C2-G2-seed-7.json").read_text()
+    assert "private fault details" not in text
+    data = json.loads(text)
+    assert data["collection"] == "available"
+    assert data["execution"] == "aborted"
+    assert data["execution_error"] == "simulator_fault_application"
+    assert data["reports"]["counted"] is None
 
 
 def test_each_cell_gets_the_verdict_faults_expected_yaml_expects_with_either_seed(
@@ -193,9 +246,11 @@ def test_two_studies_with_the_same_inputs_save_the_same_bytes(
     second = tmp_path / "again"
     status, _ = run_study(admin_dsn, second, f"{db_prefix}_study_again", ARGS)
     assert status == 0
-    names = sorted(path.name for path in first.iterdir())
-    assert sorted(path.name for path in second.iterdir()) == names
+    names = sorted(path.name for path in first.glob("*.json"))
+    assert sorted(path.name for path in second.glob("*.json")) == names
     for name in names:
+        before_diagnostic = (first / DIAGNOSTICS / name).read_bytes()
+        assert before_diagnostic == (second / DIAGNOSTICS / name).read_bytes()
         before, after = (load_result(out / name) for out in (first, second))
         assert comparable_json(after) == comparable_json(before), name
         texts = [json.loads((out / name).read_bytes()) for out in (first, second)]
@@ -275,7 +330,7 @@ def test_a_database_another_study_creates_after_the_check_is_neither_dropped_nor
             assert conn.execute("SELECT count(*) FROM other_study_run").fetchone() == (0,)
         assert databases(admin_dsn, prefix) == [other], "episode 1's own database was dropped"
         assert registered(admin_dsn, prefix) == [other], "and only its registry row was removed"
-        assert [path.name for path in out.iterdir()] == ["F2-C2-G2-seed-7.json"]
+        assert [path.name for path in out.glob("*.json")] == ["F2-C2-G2-seed-7.json"]
     finally:
         drop_database(admin_dsn, other)
         forget(admin_dsn, other)

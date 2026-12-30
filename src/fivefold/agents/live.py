@@ -21,6 +21,10 @@ Google. SDK retries are disabled, so each adapter call sends one provider attemp
 An error, timeout or reply without usage makes paid spend unknown. The cap then counts
 as reached.
 
+A study under record 0027 adds a durable reservation before dispatch. It checks
+estimated input including tools and the full output allowance against the command,
+model and episode limits. Uncertain usage leaves the reservation open across restarts.
+
 The harness records every live call into the run's cassette (0009), a refused one too, so
 the replay adapter serves the same replies and the run plays back with no network. A call
 the provider fails, for example because no server answers, raises: the worker ends with an
@@ -192,13 +196,16 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
 from pydantic import JsonValue, PrivateAttr, ValidationError
 
+from fivefold.agents.study_budget import StudyBudget
 from fivefold.agents.worker import REFUSED, SPEND_CAP_TEXT
 from fivefold.agents.worker import SPEND_CAP as SPEND_CAP
+from fivefold.domain.api import WriteRequest
 from fivefold.domain.prices import ModelPrice, PriceFile
 from fivefold.harness.clock import within
-from fivefold.recorder.cassette import Tool
+from fivefold.recorder.cassette import Tool, plain_object, request_json, tool_schemas
 
 Think = Callable[[], Awaitable[None]]
 """Takes `think_ms` of virtual time."""
@@ -462,6 +469,7 @@ class SpendMeter:
                 " a cap of 0 would refuse every call"
             )
         self.cap_usd = cap_usd
+        self.study_budget: StudyBudget | None = None
         self.prices = prices
         self.spent_usd = Decimal(0)
         """What the calls charged so far cost, in USD, exactly."""
@@ -483,11 +491,30 @@ class SpendMeter:
 
     def reached(self) -> bool:
         """Whether the spend so far reached the cap, or is no longer known."""
-        return self.unknown is not None or self.spent_usd >= self.cap_usd
+        return (
+            self.unknown is not None
+            or self.spent_usd >= self.cap_usd
+            or (self.study_budget is not None and self.study_budget.stopped)
+        )
 
     def charge(self, model: str, price: ModelPrice, usage: UsageMetadata | None) -> None:
         """Charge one call of `model` at `price`, from its reply's usage."""
         self.calls += 1
+        before = self.cache_adjusted_usd
+        if self.study_budget is not None and usage is not None:
+            counts: list[object] = [
+                usage.get("input_tokens"),
+                usage.get("output_tokens"),
+                usage.get("total_tokens"),
+            ]
+            counts.extend((usage.get("input_token_details") or {}).values())
+            if (
+                any(type(n) is not int or n < 0 for n in counts)
+                or usage["input_tokens"] == 0
+                or usage["input_tokens"] + usage["output_tokens"] != usage["total_tokens"]
+            ):
+                self.unknown = f"invalid token usage for {model}"
+                return
         if usage is not None:
             flat = price.cost_usd(usage["input_tokens"], usage["output_tokens"])
             self.spent_usd += flat
@@ -509,6 +536,16 @@ class SpendMeter:
                 self.cache_unpriced = True
             if price.cache_rates_missing(cache.read, cache.write):
                 self.cache_unpriced = True
+            if self.study_budget is not None:
+                if self.cache_unpriced:
+                    self.unknown = f"unknown cache charge for {model}"
+                    return
+                try:
+                    self.study_budget.settle(
+                        max(flat, self.cache_adjusted_usd - before), usage["output_tokens"]
+                    )
+                except ValueError as error:
+                    self.unknown = str(error)
         elif not price.free:
             self.unknown = f"a reply of {model} reported no token usage, so its cost is unknown"
 
@@ -530,6 +567,8 @@ class SpendMeter:
             )
             if self.cache_unpriced:
                 line += ", some priced at the input price for lack of a cache price"
+        if self.study_budget is not None:
+            line += f"; {self.study_budget.command_spent} USD charged to the study ledger"
         return line if self.unknown is None else f"{line}; {self.unknown}"
 
 
@@ -547,6 +586,39 @@ def refusal(reply: AIMessage) -> str | None:
 # The adapter --------------------------------------------------------------------------------
 
 
+def _bind_google_direct_tools(
+    chat: BaseChatModel, tools: Sequence[Tool], **kwargs: Any
+) -> Runnable[LanguageModelInput, AIMessage]:
+    """Keep the direct write's fact-version map an object in guided Gemini runs."""
+    writes = {
+        tool.name
+        for tool in tools
+        if isinstance(tool, BaseTool)
+        and isinstance(tool.args_schema, type)
+        and issubclass(tool.args_schema, WriteRequest)
+    }
+    if not writes:
+        return chat.bind_tools(tools, **kwargs)
+
+    from google.genai.types import Schema, Type
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+    from langchain_google_genai._function_utils import convert_to_genai_function_declarations
+
+    # The pinned converter turns property-free objects such as the `basis` map into
+    # strings. The pinned chat adapter passes native SDK Tool objects through to Gemini.
+    declarations = convert_to_genai_function_declarations(
+        [convert_to_openai_tool(tool) for tool in tools]
+    )
+    for group in declarations:
+        for function in group.function_declarations or []:
+            if function.name in writes and function.parameters and function.parameters.properties:
+                function.parameters.properties["basis"] = Schema(
+                    type=Type.OBJECT,
+                    additional_properties=Schema(type=Type.INTEGER, minimum=1),
+                )
+    return chat.bind(tools=declarations, **kwargs)
+
+
 class LiveModel(BaseChatModel):
     """A provider's chat model behind the spend cap, on the scheduler (0009)."""
 
@@ -558,6 +630,9 @@ class LiveModel(BaseChatModel):
     _think: Think = PrivateAttr()
     _hold: Hold = PrivateAttr()
     _limit_s: float = PrivateAttr()
+    _enhanced_guidance: bool = PrivateAttr()
+    _schemas: list[JsonValue] = PrivateAttr(default_factory=list)
+    _bound_params: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     def __init__(
         self,
@@ -569,6 +644,7 @@ class LiveModel(BaseChatModel):
         think: Think,
         hold: Hold,
         limit_s: float = CALL_LIMIT_S,
+        enhanced_guidance: bool = False,
     ) -> None:
         """Answer with `chat`, the provider's model named `name`, charged at `price`. A
         call that waits more than `limit_s` wall-clock seconds for the provider fails."""
@@ -581,6 +657,7 @@ class LiveModel(BaseChatModel):
         self._think = think
         self._hold = hold
         self._limit_s = limit_s
+        self._enhanced_guidance = enhanced_guidance
 
     @property
     def _llm_type(self) -> str:
@@ -605,6 +682,22 @@ class LiveModel(BaseChatModel):
         await self._think()
         if self._meter.reached():
             return ChatResult(generations=[ChatGeneration(message=spend_cap_reply())])
+        budget = self._meter.study_budget
+        if budget is not None:
+            overrides = {"max_tokens", "max_completion_tokens", "max_output_tokens", "n", "tools"}
+            if overrides.intersection(self._bound_params) or overrides.intersection(kwargs):
+                raise LiveError("a study call cannot override the bound generation limits or tools")
+            request = request_json(
+                messages,
+                tools=self._schemas,
+                params=plain_object(
+                    {"model": self._name, **self._bound_params, **kwargs, "stop": stop}
+                ),
+            )
+            if not budget.reserve(
+                self._name, self._price, len(request.encode("utf-8")), self._meter.cap_usd
+            ):
+                return ChatResult(generations=[ChatGeneration(message=spend_cap_reply())])
         try:
             call = self._bound.ainvoke(messages, stop=stop, **kwargs)
             reply = await self._hold(within(call, self._limit_s))
@@ -629,6 +722,13 @@ class LiveModel(BaseChatModel):
             think=self._think,
             hold=self._hold,
             limit_s=self._limit_s,
+            enhanced_guidance=self._enhanced_guidance,
         )
-        bound._bound = self._chat.bind_tools(tools, **kwargs)
+        if self._enhanced_guidance and self._name.startswith("google_genai:"):
+            bound._bound = _bind_google_direct_tools(self._chat, tools, **kwargs)
+        else:
+            bound._bound = self._chat.bind_tools(tools, **kwargs)
+        if self._meter.study_budget is not None:
+            bound._schemas = tool_schemas(tools)
+            bound._bound_params = kwargs
         return bound

@@ -11,6 +11,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Sequence
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -39,6 +40,7 @@ from fivefold.agents.live import (
     spend_cap_reply,
 )
 from fivefold.agents.replay import CassettePlayer, ReplayModel
+from fivefold.agents.study_budget import StudyBudget
 from fivefold.agents.worker import SPEND_CAP_TEXT
 from fivefold.domain.prices import (
     ModelPrice,
@@ -335,11 +337,16 @@ class Stalled(BaseChatModel):
         raise AssertionError("never answered")
 
 
-def test_a_call_past_its_time_limit_marks_its_cost_unknown_and_ends_its_wait() -> None:
+@pytest.mark.parametrize("guarded", [False, True])
+def test_a_call_past_its_time_limit_marks_its_cost_unknown_and_ends_its_wait(
+    tmp_path: Path, guarded: bool
+) -> None:
     """A provider that never answers cannot hold the run: the call fails after its limit,
     the real wait ends, and the cap refuses the next call."""
     real = RealWaits()
     meter = SpendMeter(Decimal(1), prices())
+    if guarded:
+        meter.study_budget = start_budget(tmp_path)
 
     async def think() -> None:
         return None
@@ -365,6 +372,9 @@ def test_a_call_past_its_time_limit_marks_its_cost_unknown_and_ends_its_wait() -
         assert meter.calls == 0
 
     asyncio.run(call())
+    if guarded:
+        with pytest.raises(ValueError, match="unknown spend"):
+            reopen_budget(tmp_path)
 
 
 @pytest.mark.parametrize("priced", [True, False])
@@ -442,6 +452,93 @@ def test_a_call_at_the_cap_is_refused_after_its_think_and_never_sent() -> None:
     assert events == ["think"], "a refused call takes its think, and never reaches the provider"
     assert (reply.content, refusal(reply), reply.tool_calls) == (SPEND_CAP_TEXT, SPEND_CAP, [])
     assert meter.calls == 1
+
+
+def reopen_budget(tmp_path: Path) -> StudyBudget:
+    return StudyBudget(tmp_path / "ledger", "fake:m", Decimal("1"), Decimal("0.01"), 100)
+
+
+def start_budget(tmp_path: Path) -> StudyBudget:
+    StudyBudget.initialize_ledger(tmp_path / "ledger")
+    guard = reopen_budget(tmp_path)
+    guard.begin_episode("first")
+    return guard
+
+
+@pytest.mark.parametrize(
+    "kind", ["absent", "empty", "inconsistent", "negative", "unpriced", "overrun"]
+)
+def test_unreliable_paid_usage_blocks_the_next_request_and_restart(
+    tmp_path: Path, kind: str
+) -> None:
+    events: list[str] = []
+    meter = SpendMeter(Decimal(1), prices())
+    meter.study_budget = start_budget(tmp_path)
+    counts = usage(100, 10)
+    if kind == "empty":
+        counts = usage(0, 0)
+    elif kind == "inconsistent":
+        counts["total_tokens"] = 115
+    elif kind == "negative":
+        counts = usage(100, -1)
+    elif kind == "unpriced":
+        counts["input_token_details"] = {"cache_creation": 80}
+    elif kind == "overrun":
+        counts = usage(100, 101)
+    chat = FakeProvider(
+        [AIMessage("ok", usage_metadata=None if kind == "absent" else counts)], events
+    )
+    model = live_model(chat, meter, events)
+    request = [HumanMessage("Order W-100.")]
+    asyncio.run(model.ainvoke(request))
+    assert meter.unknown and meter.reached()
+    assert refusal(asyncio.run(model.ainvoke(request))) == SPEND_CAP
+    assert events.count("provider") == 1
+    with pytest.raises(ValueError, match="unknown spend"):
+        reopen_budget(tmp_path)
+
+
+@pytest.mark.parametrize("write,charge", [(True, "0.0002"), (False, "0.00012")])
+def test_study_charges_the_larger_of_flat_and_cache_price(
+    tmp_path: Path, write: bool, charge: str
+) -> None:
+    rate = (
+        prices()
+        .price("fake", "m")
+        .model_copy(
+            update={
+                "cache_read_usd_per_million_tokens": Decimal("0.5"),
+                "cache_write_usd_per_million_tokens": Decimal(2),
+            }
+        )
+    )
+    meter = SpendMeter(Decimal(1), prices())
+    guard = meter.study_budget = start_budget(tmp_path)
+    assert guard.reserve("fake:m", rate, 100, Decimal(1))
+    counts = usage(100, 10)
+    counts["input_token_details"] = {"cache_creation": 80} if write else {"cache_read": 80}
+    meter.charge("fake:m", rate, counts)
+    assert meter.unknown is None
+    assert guard.command_spent == Decimal(charge)
+    reopen_budget(tmp_path)
+
+
+def test_study_checks_the_next_charge_before_sending_bound_tools(tmp_path: Path) -> None:
+    """Room for a small request, but not the same request with a large tool declaration."""
+    events: list[str] = []
+    meter = SpendMeter(Decimal("1"), prices())
+    guard = start_budget(tmp_path)
+    meter.study_budget = guard
+    chat = FakeProvider([AIMessage("ok", usage_metadata=usage(100, 10))], events)
+    model = live_model(chat, meter, events)
+    tool = {"name": "lookup", "description": "x" * 12000, "parameters": {"type": "object"}}
+    request = [HumanMessage("Order W-100.")]
+    refused = asyncio.run(model.bind_tools([tool]).ainvoke(request))
+    assert refusal(refused) == SPEND_CAP
+    assert events == ["think"] and meter.calls == 0
+    guard.begin_episode("second")
+    assert asyncio.run(model.ainvoke(request)).content == "ok"
+    assert meter.calls == 1 and meter.spent_usd == Decimal("0.00012")
 
 
 def test_a_refused_call_is_recorded_and_its_replay_serves_the_same_refusal() -> None:

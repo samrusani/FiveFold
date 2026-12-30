@@ -517,6 +517,15 @@ def test_the_study_end_line_explains_unknown_spend(tmp_path: Path) -> None:
     )
 
 
+def test_recovery_guidance_requires_a_live_study(
+    tmp_path: Path, no_database: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        main(["--out", str(tmp_path / "study"), "--enhanced-guidance"])
+    assert "--enhanced-guidance requires --live" in capsys.readouterr().err
+    assert not (tmp_path / "study").exists()
+
+
 def test_the_refund_study_uses_its_own_faults_and_controls() -> None:
     study = plan_study(
         Namespace(

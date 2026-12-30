@@ -352,6 +352,31 @@ def test_a_committed_answer_confirms_with_its_effect_id() -> None:
     assert (result.state, result.effect_id, result.reconcile) == (S.CONFIRMED, "PO-0001", None)
 
 
+@pytest.mark.parametrize("stale", [(), (QUOTE_STALE,)])
+def test_c3_failure_status_reads_stale_details_from_its_event(stale: tuple[StaleFact, ...]) -> None:
+    run = Run(Contract.C3)
+    action_id = run.sent()
+    answer = Answer(AnswerClass.REJECTED, Reason.PRECONDITION_FAILED, stale=stale)
+    run.store.answer(action_id, 1, answer, run.at(1))
+
+    view = run.store.view(action_id)
+    details = {"attempt_no": 1, **({"stale": stale} if stale else {})}
+    assert view.events[-1].details == details
+    assert view.attempts[-1].answer_class is AnswerClass.REJECTED
+    assert view.attempts[-1].answer_ref is None
+
+    write = run.store.status(action_id, run.at(), tool="submit_purchase_order")
+    status = run.store.status(action_id, run.at(), tool="get_action_status")
+    assert write == status
+    assert (status.state, status.reason, status.effect_id, status.stale, status.reconcile) == (
+        S.FAILED,
+        Reason.PRECONDITION_FAILED,
+        None,
+        stale,
+        None,
+    )
+
+
 def test_an_approval_expiring_before_the_send_could_commit_counts_as_expired() -> None:
     """Record 0010, change 4: the approval must outlive the send by the settle time S."""
     run = Run(Contract.C2)

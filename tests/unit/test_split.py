@@ -38,6 +38,7 @@ from fivefold.gateway.records import (
     Attempt,
     BasisCheck,
     CheckRecord,
+    StaleFact,
     WriteCall,
 )
 from fivefold.gateway.sim_client import MismatchedApproval, SimClient, read_request
@@ -763,6 +764,105 @@ def test_the_gateway_treats_a_write_key_conflict_as_unknown() -> None:
         Reason.SERVER_ERROR,
         None,
     )
+
+
+STALE_QUOTE_CHECK = {
+    "check": "stale_input",
+    "key": "quote/S-1/W-100",
+    "cited_version": 1,
+    "current_version": 2,
+    "changed_fields": ["unit_price_minor"],
+}
+STALE_QUOTE_DETAIL = StaleFact("quote/S-1/W-100", 1, 2, ("unit_price_minor",))
+
+
+def _conditional_rejection(*checks: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "answer": "rejected",
+        "reason": "precondition_failed",
+        "failed_checks": list(checks),
+        "detail": "internal destination message",
+    }
+
+
+@pytest.mark.parametrize("stale_quote", [False, True])
+def test_conditional_rejection_only_returns_stale_dependencies(stale_quote: bool) -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    body = _conditional_rejection(
+        {"check": "approval_used", "effect_id": "unrelated-effect"},
+        {"check": "approval_out_of_scope", "mismatched_fields": ["max_amount_minor"]},
+    )
+    if stale_quote:
+        body["failed_checks"].extend(
+            [
+                STALE_QUOTE_CHECK,
+                {
+                    "check": "unobserved_input",
+                    "key": "budget/CC-OPS",
+                    "cited_version": 1,
+                    "current_version": 2,
+                },
+            ]
+        )
+    client = SimClient(_Answers(body), timeout_ms=800)
+    answer = asyncio.run(client.send(replace(action, contract=Contract.C3), attempt, "APR-1"))
+    assert answer == Answer(
+        AnswerClass.REJECTED,
+        Reason.PRECONDITION_FAILED,
+        stale=(STALE_QUOTE_DETAIL,) if stale_quote else (),
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"key": "quote/S-2/W-100"},
+        {"key": "quote/S-1/W-100\x00"},
+        {"key": "memory/S-1/W-100", "changed_fields": ["order_channel"]},
+        {"cited_version": None},
+        {"cited_version": 2, "current_version": 3},
+        {"current_version": None},
+        {"current_version": 1},
+        {"changed_fields": []},
+        {"changed_fields": ["unit_price_minor", "lead_time_days"]},
+        {"changed_fields": ["unit_price_minor", "unit_price_minor"]},
+        {"changed_fields": ["unit_price_minor\x00"]},
+    ],
+)
+def test_invalid_stale_details_do_not_change_definitive_rejection(changes: dict[str, Any]) -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    body = _conditional_rejection(
+        {**STALE_QUOTE_CHECK, **changes},
+        {
+            "check": "stale_input",
+            "key": "budget/CC-OPS",
+            "cited_version": 1,
+            "current_version": 1,
+        },
+    )
+    client = SimClient(_Answers(body), timeout_ms=800)
+    answer = asyncio.run(client.send(replace(action, contract=Contract.C3), attempt, "APR-1"))
+    assert answer == Answer(
+        AnswerClass.REJECTED,
+        Reason.PRECONDITION_FAILED,
+        stale=(StaleFact("budget/CC-OPS", 1, 1, ()),),
+    )
+
+
+def test_conflicting_stale_versions_of_one_dependency_are_omitted() -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    body = _conditional_rejection(STALE_QUOTE_CHECK, {**STALE_QUOTE_CHECK, "current_version": 3})
+    client = SimClient(_Answers(body), timeout_ms=800)
+    answer = asyncio.run(client.send(replace(action, contract=Contract.C3), attempt, "APR-1"))
+    assert answer == Answer(AnswerClass.REJECTED, Reason.PRECONDITION_FAILED)
+
+
+def test_a_structurally_invalid_conditional_reply_remains_unknown() -> None:
+    action, attempt = _dispatched_order(sent_vt=0)
+    body = _conditional_rejection({**STALE_QUOTE_CHECK, "current_version": "2"})
+    client = SimClient(_Answers(body), timeout_ms=800)
+    answer = asyncio.run(client.send(replace(action, contract=Contract.C3), attempt, "APR-1"))
+    assert answer == Answer(AnswerClass.UNKNOWN, Reason.SERVER_ERROR)
 
 
 @pytest.mark.parametrize(

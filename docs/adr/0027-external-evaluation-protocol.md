@@ -362,3 +362,21 @@ OpenAI Agents SDK, Google ADK and CrewAI checks.
   rounded up to seconds. For dev-001 a full wait gets 62 s (60 s plus
   2 s). The retry count and backoff stay native. Record this choice in
   the run manifest.
+
+## Stage 1. Free evaluation, 26 Dec 2026
+
+The maintainer authorized only the free runs on `v0.3.0a1`
+(`af1cc90c3f2500846de9f097bdfa2ca57b324ab4`). The [amendment](../../experiments/external-agents/pre-run-amendment.md)
+records the initial inputs and the 27 Dec change of local inference host.
+Keep results private pending review. Part 1 and every hosted Part 2
+call, including calibration, remain on hold. The proposed paid limits
+in this record have no spending authority.
+
+## Development pilot, 30 Dec 2026
+
+Validate the new C3 failure details and compare the original tool
+descriptions with `recovery-v1` on the same development revision.
+The [pilot plan](../../experiments/external-agents/pre-run-amendment.md#development-pilot-30-dec-2026)
+deliberately selects two previously observed failure cases. Keep both
+arms outside the measured cohorts. Any future evaluation using these
+changes needs its own frozen inputs and approval.

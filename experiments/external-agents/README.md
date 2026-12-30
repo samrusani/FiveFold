@@ -14,9 +14,8 @@ bash experiments/external-agents/check-images.sh
 
 Before collecting data, freeze the split plans, driver image digests, model
 IDs and settings, server builds and price file. Use a clean checkout of
-`v0.3.0a1`. The maintainer cuts the tag after the release gates pass and
-authorizes the free parts. A dated amendment sets the paid budgets and
-names the local machine, the second local model and the common SDK effort.
+`v0.3.0a1` for the free parts in the [Stage 1 amendment](pre-run-amendment.md).
+The paid budgets and common SDK effort remain proposals.
 
 ## Prepare the manifest and estimate spend
 
@@ -136,13 +135,61 @@ FIVEFOLD_LIVE=1 uv run --locked python -m fivefold.harness.study \
 ```
 
 Set positional arguments to the approved fault cells. Use `ollama:qwen3:8b`
-or the second approved local model for a free run. Start the approved
-local runtime first and record content digests. Use `--cells none
+or `ollama:granite3.3:8b` for a free run. Start the approved
+local runtime first and record content digests. Add `--param num_ctx=32768`
+for both and use the separately hashed zero-price sheet. Use `--cells none
 --contracts C2 --episodes 1 --seed 7` for the calibration. The study CLI
 requires explicit live mode, a positive cap and a price file. Its cap is
-study-wide. Keep paid Part 2 blocked until the dated amendment is accepted
-and the run setup enforces the approved per-model and per-episode caps
-with a remaining-charge check before each paid call.
+study-wide.
+
+### Paid Part 2 controls
+
+Keep all paid calls on hold. The following controls postdate `v0.3.0a1`.
+First accept a dated amendment, pin the execution revision, verify prices
+and output settings, and reconcile the provider's billing limits.
+Include the revision in the run manifest. Do not relabel a newer checkout
+as the tag.
+
+The six hosted models in record 0027 require `--part-2-budget FILE` on
+the study command. Keep one private JSON file with these fields.
+
+| Field | Required value |
+| --- | --- |
+| `record` | `"0027"` |
+| `amendment_date` | The accepted amendment date in ISO format |
+| `prices_sha256` | Lowercase SHA-256 of the exact `--prices` file |
+| `part_cap_usd` | Positive total up to the proposed USD 400 |
+| `episode_cap_usd` | Positive episode limit up to USD 1 |
+| `model_caps_usd` | Full `provider:model` IDs mapped to positive allocations within the model and total ceilings |
+
+Initialize each newly approved allocation offline before its first study.
+
+```sh
+uv run --locked python -m fivefold.agents.study_budget init --budget "$PART_2_BUDGET"
+```
+
+Initialization pins the exact allocation bytes in an adjacent `FILE.sqlite3`
+ledger. It needs no provider credentials and refuses to replace an existing
+ledger. An existing valid ledger can be used with the same allocation file.
+Use that same pair for calibration, all seeds and any restarts. Keep both
+outside Git. If the ledger is missing or damaged, recover it and reconcile
+against provider records before any further calls.
+
+Set a positive integer `max_tokens` for OpenAI or Anthropic and
+`max_output_tokens` for Google through `--param`. The command cap must
+fit the model allocation. Before sending, the study holds the full
+output allowance plus one input token per UTF-8 byte of the serialized
+request, tools and settings, with 4,096 extra tokens for framing.
+It uses the highest listed input or cache rate. This estimate cannot
+guarantee the provider's invoice. Check token accounting, rate tiers
+and any provider-side limits before a paid calibration.
+
+The ledger charges the larger of the flat and cache-adjusted costs.
+An episode refusal goes to `spend-cap/`. Exhaustion of the command or
+model budget also stops the study. An interrupted call, unknown usage,
+unpriced cache activity or a charge outside its reservation leaves a
+hold blocking further calls. Reconcile against provider records before
+proposing a restart. Count every incomplete episode in the planned total.
 
 ## Part 3. MCP servers
 

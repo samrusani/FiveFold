@@ -53,7 +53,7 @@ from fivefold.domain.scenario import Scenario, scenario_digest
 from fivefold.evaluator import WALL_CLOCK_SUFFIXES as EVALUATOR_WALL_CLOCK_SUFFIXES
 from fivefold.evaluator import without_wall_clock
 from fivefold.harness.models import SCRIPTED, Branch, Live, Replay, Scripted
-from fivefold.harness.run import Config, InprocRun, RunSpec
+from fivefold.harness.run import ENHANCED_GUIDANCE, Config, InprocRun, RunSpec
 from fivefold.recorder.cassette import Cassette, RunHeader, canonical_json, sha256
 
 VIEWER: Final = "ff_viewer"
@@ -151,6 +151,9 @@ def replay_spec(cassette: Cassette, scenario: Scenario) -> RunSpec:
     entries = [entry for entry in plan if isinstance(entry, dict)]
     if len(entries) != len(plan):
         raise PlaybackError("the cassette's fault plan holds an entry that is not an object")
+    guided = "tool_guidance" in run.params
+    if guided and run.params["tool_guidance"] != ENHANCED_GUIDANCE:
+        raise PlaybackError("unknown tool guidance version in the cassette")
     spec = RunSpec(
         scenario,
         config,
@@ -159,6 +162,7 @@ def replay_spec(cassette: Cassette, scenario: Scenario) -> RunSpec:
         plan=entries,
         workers=workers,
         model=Replay(cassette),
+        enhanced_guidance=guided,
     )
     if spec.run_id != run.run_id:
         raise PlaybackError(f"the cassette names run {run.run_id}, but it would be {spec.run_id}")

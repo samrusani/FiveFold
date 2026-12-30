@@ -37,6 +37,27 @@ To run demo 1 in G2 with a local model:
 
 Use `--database NAME` for an unused destination when recording or playing back another run. `--replace` works on destinations with FiveFold's marker or its complete matching migration history. The recorder refuses to replace unrelated databases and verifies playback's original run before creating its replay database.
 
+## Recovery guidance
+
+For a separate live B0, G1 or G2 study, add `--enhanced-guidance` to the
+study command and use a fresh output directory. This selects `recovery-v1`.
+Tool descriptions explain the required reads, how to cite them, bounded
+status checks and when a definitive failure permits a fresh attempt.
+Never resubmit a write while the first attempt may have committed.
+The limits in the descriptions guide the model. The harness keeps its
+existing execution limits and the evaluator uses the same five properties.
+
+The [provider checks](provider-tool-schemas.md) document how each adapter
+serializes the tools, including a Google B0 map correction in this mode.
+Each run records the selected guidance so replay and branching can reproduce
+the tool descriptions. With no flag the original descriptions remain in use.
+Replay old recordings with the revision that recorded them. A C3 rejection
+can now return details that were missing in `0.3.0a1`.
+
+Inspect the separate [episode diagnostics](study-diagnostics.md) for what
+the agent actually reached. Keep guided and ordinary runs separate in any
+analysis under [record 0027](adr/0027-external-evaluation-protocol.md).
+
 ## Prompt caching
 
 An agent run repeats a long prefix on every call: the tools, the task message and every earlier turn. A provider that caches that prefix charges less for it.
@@ -71,6 +92,8 @@ The line has no cache clause when no call reported a cache token. A cache token 
 The record command prints the verdict, the cassette's digest and what the run spent. Each model call takes the scenario's `think_ms` of virtual time, however long the model really takes, and `harness.model_call` logs its tokens. `--param NAME=VALUE`, such as `--param temperature=0`, sets a model parameter; the cassette records it. Before each call, the spend so far is checked against the cap, and a refused call ends that agent worker as `budget`. A call the provider has not answered after `--call-limit-s` wall-clock seconds (default 600) fails, and its worker ends with an error, so a stalled server cannot hold the run.
 
 A live study takes the same options and is refused without them, before it touches any database. It also saves each episode's cassette in `cassettes/`; `python -m fivefold.recorder play` compares a replay with the original run's database, so give `--keep-databases` to play one back. One spend cap holds across the study. SDK retries stay off. A transient provider failure ends the episode and stops the study. A failed, timed-out or cancelled paid call or a paid reply without token usage leaves the spend unknown and closes the cap, so later calls are refused. An episode the cap cut short keeps its cassette, and its result goes to `spend-cap/`, which a report over the directory leaves out.
+
+The six hosted Part 2 models in [record 0027](adr/0027-external-evaluation-protocol.md) also require an explicit output token limit and `--part-2-budget` for studies. The [paid study controls](../experiments/external-agents/README.md#paid-part-2-controls) reserve estimated charges before each request and persist spending across commands. A budget file alone grants no permission to spend.
 
 The [local Ollama pilot](report/pilot-ollama.md) and [API pilot](report/pilot-api.md) each describe 18 episodes per model. Their raw data contains the commands, results and cassettes: [local](../results/pilot-ollama/README.md) and [API](../results/pilot-api/README.md). The [full study](report.md) covers 741 episodes per model, with its [raw data and commands](../results/study/README.md). The example below uses placeholders for a new study.
 
