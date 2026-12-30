@@ -196,11 +196,13 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
+from langchain_core.tools import BaseTool
 from pydantic import JsonValue, PrivateAttr, ValidationError
 
 from fivefold.agents.study_budget import StudyBudget
 from fivefold.agents.worker import REFUSED, SPEND_CAP_TEXT
 from fivefold.agents.worker import SPEND_CAP as SPEND_CAP
+from fivefold.domain.api import WriteRequest
 from fivefold.domain.prices import ModelPrice, PriceFile
 from fivefold.harness.clock import within
 from fivefold.recorder.cassette import Tool, plain_object, request_json, tool_schemas
@@ -584,6 +586,39 @@ def refusal(reply: AIMessage) -> str | None:
 # The adapter --------------------------------------------------------------------------------
 
 
+def _bind_google_direct_tools(
+    chat: BaseChatModel, tools: Sequence[Tool], **kwargs: Any
+) -> Runnable[LanguageModelInput, AIMessage]:
+    """Keep the direct write's fact-version map an object in guided Gemini runs."""
+    writes = {
+        tool.name
+        for tool in tools
+        if isinstance(tool, BaseTool)
+        and isinstance(tool.args_schema, type)
+        and issubclass(tool.args_schema, WriteRequest)
+    }
+    if not writes:
+        return chat.bind_tools(tools, **kwargs)
+
+    from google.genai.types import Schema, Type
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+    from langchain_google_genai._function_utils import convert_to_genai_function_declarations
+
+    # The pinned converter turns property-free objects such as the `basis` map into
+    # strings. The pinned chat adapter passes native SDK Tool objects through to Gemini.
+    declarations = convert_to_genai_function_declarations(
+        [convert_to_openai_tool(tool) for tool in tools]
+    )
+    for group in declarations:
+        for function in group.function_declarations or []:
+            if function.name in writes and function.parameters and function.parameters.properties:
+                function.parameters.properties["basis"] = Schema(
+                    type=Type.OBJECT,
+                    additional_properties=Schema(type=Type.INTEGER, minimum=1),
+                )
+    return chat.bind(tools=declarations, **kwargs)
+
+
 class LiveModel(BaseChatModel):
     """A provider's chat model behind the spend cap, on the scheduler (0009)."""
 
@@ -595,6 +630,7 @@ class LiveModel(BaseChatModel):
     _think: Think = PrivateAttr()
     _hold: Hold = PrivateAttr()
     _limit_s: float = PrivateAttr()
+    _enhanced_guidance: bool = PrivateAttr()
     _schemas: list[JsonValue] = PrivateAttr(default_factory=list)
     _bound_params: dict[str, Any] = PrivateAttr(default_factory=dict)
 
@@ -608,6 +644,7 @@ class LiveModel(BaseChatModel):
         think: Think,
         hold: Hold,
         limit_s: float = CALL_LIMIT_S,
+        enhanced_guidance: bool = False,
     ) -> None:
         """Answer with `chat`, the provider's model named `name`, charged at `price`. A
         call that waits more than `limit_s` wall-clock seconds for the provider fails."""
@@ -620,6 +657,7 @@ class LiveModel(BaseChatModel):
         self._think = think
         self._hold = hold
         self._limit_s = limit_s
+        self._enhanced_guidance = enhanced_guidance
 
     @property
     def _llm_type(self) -> str:
@@ -684,8 +722,12 @@ class LiveModel(BaseChatModel):
             think=self._think,
             hold=self._hold,
             limit_s=self._limit_s,
+            enhanced_guidance=self._enhanced_guidance,
         )
-        bound._bound = self._chat.bind_tools(tools, **kwargs)
+        if self._enhanced_guidance and self._name.startswith("google_genai:"):
+            bound._bound = _bind_google_direct_tools(self._chat, tools, **kwargs)
+        else:
+            bound._bound = self._chat.bind_tools(tools, **kwargs)
         if self._meter.study_budget is not None:
             bound._schemas = tool_schemas(tools)
             bound._bound_params = kwargs

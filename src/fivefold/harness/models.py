@@ -259,11 +259,18 @@ class _LiveSetup:
 class RunModels:
     """The chat models of one run's agent workers, and the run's cassette."""
 
-    def __init__(self, spec: ModelSpec, *, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        spec: ModelSpec,
+        *,
+        environ: Mapping[str, str] | None = None,
+        enhanced_guidance: bool = False,
+    ) -> None:
         """`environ` is where a live run looks for its flag: the process environment by
         default. A live run is refused here, before the run records anything, and so is a
         live branch."""
         self.spec = spec
+        self._enhanced_guidance = enhanced_guidance
         self._recorder: CassetteRecorder | None = None
         self._player: CassettePlayer | None = None
         self._branch: BranchPlayer | None = None
@@ -384,6 +391,7 @@ class RunModels:
             think=think,
             hold=hold,
             limit_s=self._live.spec.limit_s,
+            enhanced_guidance=self._enhanced_guidance,
         )
 
     def stopped(self, run: RunRecord) -> str | None:
