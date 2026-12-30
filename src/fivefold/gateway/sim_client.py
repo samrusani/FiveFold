@@ -31,7 +31,9 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from fivefold.domain.api import (
     ApprovalAnswer,
     ApprovalReply,
+    CheckName,
     FactRead,
+    FailedCheck,
     GetApprovalStatus,
     GetBudget,
     GetInventory,
@@ -63,15 +65,17 @@ from fivefold.domain.api import (
     WriteReply,
     parse_operation,
 )
+from fivefold.domain.contracts import Capability
 from fivefold.domain.refunds import (
     RefundFactKind,
     RefundOperation,
     is_refund_fact_key,
+    refund_dependencies,
     refund_fact_kind,
 )
-from fivefold.domain.rules import FactKind, Operation, fact_kind
+from fivefold.domain.rules import FactKind, Operation, RuleKind, dependencies, fact_kind
 from fivefold.gateway.destination import ApprovalNow, FactNow, Unreachable
-from fivefold.gateway.records import Action, Answer, ApprovalStatus, Attempt, ProbeAnswer
+from fivefold.gateway.records import Action, Answer, ApprovalStatus, Attempt, ProbeAnswer, StaleFact
 from fivefold.gateway.state_machine import AnswerClass, Reason
 from fivefold.harness.transport import Calls, TransportError, TransportTimeout
 
@@ -293,7 +297,11 @@ class SimClient:
         if answer.reason is WriteRejectReason.IDEMPOTENCY_KEY_CONFLICT:
             return Answer(AnswerClass.UNKNOWN, Reason.SERVER_ERROR)
         if answer.reason is WriteRejectReason.PRECONDITION_FAILED:
-            return Answer(AnswerClass.REJECTED, Reason.PRECONDITION_FAILED)
+            return Answer(
+                AnswerClass.REJECTED,
+                Reason.PRECONDITION_FAILED,
+                stale=_stale_facts(action, operation, answer.failed_checks),
+            )
         return Answer(AnswerClass.REJECTED, Reason.DESTINATION_REJECTED)
 
     # Status (C1) ------------------------------------------------------------------------------
@@ -322,6 +330,54 @@ class SimClient:
             logger.warning("simulator status answer does not fit %s", action.action_id)
             return ProbeAnswer(answered=False)
         return ProbeAnswer(answered=True, effect_ids=effects, as_of_vt=answer.as_of_vt)
+
+
+def _stale_facts(
+    action: Action, operation: Operation | RefundOperation, checks: Sequence[FailedCheck]
+) -> tuple[StaleFact, ...]:
+    """Keep only well-formed stale checks for the dependencies in the sent basis."""
+    if not action.contract.has(Capability.CONDITIONAL_WRITE):
+        return ()
+    # Admission keeps only dependency keys, so a memory key in the basis also tells us
+    # that the scenario enabled memory for this write.
+    rules = {
+        dependency.key: dependency.rule
+        for dependency in (
+            refund_dependencies(action.args)
+            if operation is RefundOperation.SUBMIT_REFUND
+            else dependencies(operation, action.args, memory_enabled=True)
+        )
+        if dependency.key in action.basis
+    }
+    stale: dict[str, StaleFact] = {}
+    seen: set[str] = set()
+    for check in checks:
+        key = check.key
+        if check.check is not CheckName.STALE_INPUT or key is None or key not in rules:
+            continue
+        if key in seen:
+            # The destination checks each dependency once.
+            stale.pop(key, None)
+            continue
+        seen.add(key)
+        rule = rules[key]
+        cited, current = check.cited_version, check.current_version
+        fields = tuple(check.changed_fields)
+        unique_fields = set(fields)
+        # A sufficient rule can fail even at the cited version, with no fields changed.
+        if (
+            cited is None
+            or current is None
+            or cited != action.basis[key]
+            or current < cited
+            or (current == cited and fields)
+            or (rule.kind is RuleKind.EXACT and not fields)
+            or len(unique_fields) != len(fields)
+            or not unique_fields.issubset(rule.fields)
+        ):
+            continue
+        stale[key] = StaleFact(key, cited, current, fields)
+    return tuple(stale.values())
 
 
 def read_request(key: str) -> ReadRequest:

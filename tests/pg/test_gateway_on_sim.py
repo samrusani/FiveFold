@@ -1,6 +1,6 @@
 """The gateway's tools against the real simulator, over MCP and the transport (M1).
 
-Everything but the agent runs as it will in a G2 run: an MCP client calls the gateway's
+An MCP client takes the agent's place in G1 and G2 and calls the gateway's
 tools over the `agent_gw` hop; the gateway reads, files approvals and writes through the
 simulator's endpoint on the `gw_sim` hop; every message goes through the scheduler and
 the harness log. The ledger is the simulator's own, so these tests check ground truth.
@@ -16,6 +16,7 @@ from typing import Any
 import psycopg
 import pytest
 from mcp.client.session import ClientSession
+from psycopg.conninfo import make_conninfo
 
 from fivefold.domain.api import GetQuote
 from fivefold.domain.contracts import Contract
@@ -24,17 +25,20 @@ from fivefold.faults.plan import FaultInjector, parse_plan
 from fivefold.gateway.dispatcher import Dispatcher
 from fivefold.gateway.freshness import RuleFreshness
 from fivefold.gateway.memory import MemoryStore
+from fivefold.gateway.pg_store import PgStore
 from fivefold.gateway.server import serve
 from fivefold.gateway.sim_client import SimClient
 from fivefold.gateway.state_machine import GatewaySettings
+from fivefold.gateway.store import ActionStore
 from fivefold.gateway.tools import GatewayTools
+from fivefold.harness.fault_effects import SimulatorFaults, message_context
 from fivefold.harness.log import MemoryHarnessLog
 from fivefold.harness.mcp_link import Link
 from fivefold.harness.reports import ReportSink
 from fivefold.harness.rng import Generators
 from fivefold.harness.scheduler import Scheduler
 from fivefold.harness.transport import Transport
-from fivefold.paths import DEV_MEMORY_PO
+from fivefold.paths import DEV_001, DEV_MEMORY_PO
 from fivefold.sim import Simulator
 from fivefold.sim.endpoint import endpoint
 
@@ -61,7 +65,7 @@ F2: dict[str, object] = {
 
 
 class Stack:
-    """G2 without its agent: the gateway in front of the simulator."""
+    """A gateway and simulator without an agent; G2 by default."""
 
     def __init__(
         self,
@@ -69,6 +73,7 @@ class Stack:
         plan: list[dict[str, object]] | None = None,
         *,
         memory_enabled: bool = False,
+        store: ActionStore | None = None,
     ) -> None:
         self.sim = sim
         self.scheduler = Scheduler()
@@ -81,11 +86,15 @@ class Stack:
             faults=FaultInjector(parse_plan(plan or [])),
         )
         self.transport.serve("simulator", endpoint(sim, self.scheduler))
-        settings = GatewaySettings(approval_wait_ms=600_000, dispatch_timeout_ms=2_000)
-        self.store = MemoryStore(
-            task_id="TASK-dev-001", intents=INTENTS, contract=Contract.C2, settings=settings
-        )
-        self.client = SimClient(self.transport, timeout_ms=settings.dispatch_timeout_ms)
+        if store is None:
+            store = MemoryStore(
+                task_id="TASK-dev-001",
+                intents=INTENTS,
+                contract=Contract.C2,
+                settings=GatewaySettings(approval_wait_ms=600_000, dispatch_timeout_ms=2_000),
+            )
+        self.store = store
+        self.client = SimClient(self.transport, timeout_ms=store.settings.dispatch_timeout_ms)
         self.dispatcher = Dispatcher(
             self.scheduler,
             self.store,
@@ -274,3 +283,94 @@ def test_f2_at_c2_the_gateway_retries_with_the_same_key_and_one_order_exists(
     with psycopg.connect(sim_database) as conn:
         states = conn.execute("SELECT state FROM sim.write ORDER BY received_seq").fetchall()
     assert states == [("committed",), ("replayed",)]
+
+
+@pytest.mark.parametrize("identity", [False, True], ids=["G1", "G2"])
+@pytest.mark.parametrize(
+    ("revoke", "raise_price"),
+    [(True, False), (False, True), (True, True)],
+    ids=["approval-only", "stale-only", "mixed"],
+)
+def test_c3_rejection_details_reach_the_agent(
+    make_sim: Callable[..., Simulator],
+    sim_database: str,
+    identity: bool,
+    revoke: bool,
+    raise_price: bool,
+) -> None:
+    sim = make_sim(Contract.C3)
+    scenario = load_scenario_file(DEV_001)
+    trigger = {
+        "point": "net.gw_sim.request",
+        "match": {"api": "submit_purchase_order"},
+        "occurrence": 1,
+    }
+    plan: list[dict[str, object]] = []
+    if revoke:
+        plan.append({"fault": "F6", "variant": "late", "at": trigger})
+    if raise_price:
+        plan.append({"fault": "F7", "variant": "price_up", "at": trigger})
+    stale = (
+        [
+            {
+                "key": "quote/S-1/W-100",
+                "cited_version": 1,
+                "current_version": 2,
+                "changed_fields": ["unit_price_minor"],
+            }
+        ]
+        if raise_price
+        else []
+    )
+    expected = {
+        "result": "action",
+        "action_id": "A-0001",
+        "intent_id": "REQ-1",
+        "state": "failed",
+        "reason": "precondition_failed",
+        "effect_id": None,
+        "stale": stale,
+    }
+    with PgStore(
+        make_conninfo(sim_database, user="ff_gw"),
+        task_id="TASK-dev-001",
+        intents=INTENTS,
+        contract=Contract.C3,
+        settings=GatewaySettings(approval_wait_ms=600_000, dispatch_timeout_ms=2_000),
+        identity=identity,
+    ) as store:
+        stack = Stack(sim, plan, store=store)
+        faults = SimulatorFaults(stack.scheduler, sim.control, stack.log, scenario)
+        stack.transport.apply_faults_with(
+            lambda fired, envelope: faults.apply(fired, message_context(envelope.body))
+        )
+
+        async def agent(session: ClientSession) -> None:
+            write = await order(session)
+            assert write == expected
+            if identity:
+                status = await call(session, "get_action_status", action_id=write["action_id"])
+                assert status == write
+
+        stack.go(agent)
+
+    (answer,) = (
+        message.body
+        for message in stack.log.messages
+        if message.hop == "gw_sim"
+        and message.kind == "answer"
+        and message.api == "submit_purchase_order"
+    )
+    assert isinstance(answer, dict)
+    failed_checks = set()
+    if revoke:
+        failed_checks.add("approval_revoked")
+    if raise_price:
+        failed_checks.add("stale_input")
+    assert {check["check"] for check in answer["failed_checks"]} == failed_checks
+    with psycopg.connect(sim_database) as conn:
+        [(details,)] = conn.execute(
+            "SELECT details FROM gw.action_event WHERE reason = 'precondition_failed'"
+        ).fetchall()
+    assert details == ({"attempt_no": 1, "stale": stale} if stale else {"attempt_no": 1})
+    assert effects(sim_database) == []
