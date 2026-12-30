@@ -37,6 +37,17 @@ file. Record a separate hashed local rate sheet for the two model IDs
 with input and output both zero. The mandatory positive study CLI cap
 is a technical input for the local adapter. No API budget is granted.
 
+### Change of inference host, 27 Dec 2026
+
+Preserve the 166 completed Qwen episodes. For the 986 unstarted cases,
+use Ollama 0.40.22 on a second local host with a different accelerator.
+Send only synthetic task data over the private LAN using HTTP. Keep
+credentials out of the process. The model layers match the originals.
+Record each manifest separately because the packaging differs.
+Flag the split Qwen triplet at F9-same_args-C3, seed 7. B0 ran on the
+first host and G1 and G2 on the second. Retain the host boundary in
+analysis. The original source, seeds and planned denominators stand.
+
 ### Part 3, MCP servers
 
 Use [the three stdio fixtures](../mcp-servers/README.md) with Node
@@ -46,6 +57,23 @@ and host entry-point hashes. Use fresh synthetic state per fixture and
 seed. Score lost replies and duplicate delivery. Timeout before commit
 is unavailable. Record preflights separately. The 14-day maintainer
 review window precedes publication of any server results.
+
+## Development pilot, 30 Dec 2026
+
+Freeze a separate, untagged `0.3.0a2` development revision before
+inference. Use the second local host with Ollama 0.40.26, the same
+model layers, `num_ctx=32768` and the same zero rates. Record the
+revision, harness settings, runtime, model digests and evidence hashes.
+Use dev-001 with both original and enhanced tool descriptions. Run
+Qwen with original descriptions first and Granite in reverse order.
+The revised gateway supplies C3 stale details in both arms.
+
+For each model and arm, run B0, G1 and G2 once without faults at C2,
+seed 7. Then run G2 with F1-b-C1 and F7-late_price_up-C3 at seeds
+7, 8 and 9. Keep all 36 planned cases including failures. Inspect
+reads, proposals, fault firing, status or recovery, effects and reports.
+This is a targeted development check. Exclude it from Stage 1 and
+any estimate of general performance. No paid calls are authorized.
 
 ## Paid proposal, pending separate approval
 
