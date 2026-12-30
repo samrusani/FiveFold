@@ -41,6 +41,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel
 
+from fivefold.agents.tool_guidance import guided_description
 from fivefold.domain.api import (
     GetApprovalStatus,
     GetBudget,
@@ -105,12 +106,16 @@ def gateway_tools(
     connection: ToolCaller,
     listed: types.ListToolsResult,
     timeouts: Timeouts,
+    *,
+    enhanced_guidance: bool = False,
 ) -> list[BaseTool]:
-    """The gateway's tools, as `tools/list` described them."""
-    return [_gateway_tool(connection, tool, timeouts) for tool in listed.tools]
+    """Build model tools from `tools/list`, optionally adding usage guidance."""
+    return [_gateway_tool(connection, tool, timeouts, enhanced_guidance) for tool in listed.tools]
 
 
-def _gateway_tool(connection: ToolCaller, tool: types.Tool, timeouts: Timeouts) -> BaseTool:
+def _gateway_tool(
+    connection: ToolCaller, tool: types.Tool, timeouts: Timeouts, enhanced_guidance: bool
+) -> BaseTool:
     name = tool.name
 
     async def call(**arguments: Any) -> str:
@@ -137,10 +142,15 @@ def _gateway_tool(connection: ToolCaller, tool: types.Tool, timeouts: Timeouts) 
             raise ServerError(f"{name}: {text}")
         return text
 
+    description = tool.description or name
+    if enhanced_guidance:
+        description = guided_description(
+            name, description, gateway=True, max_wait_ms=timeouts.max_wait_ms
+        )
     return StructuredTool.from_function(
         coroutine=call,
         name=name,
-        description=tool.description or name,
+        description=description,
         args_schema=dict(tool.input_schema),
     )
 
@@ -238,6 +248,7 @@ def baseline_tools(
     status: bool,
     memory_enabled: bool = False,
     refunds_enabled: bool = False,
+    enhanced_guidance: bool = False,
 ) -> list[BaseTool]:
     """B0's tools for one agent worker; `status` adds C1's status tools."""
     tools = BASELINE_TOOLS + (STATUS_TOOLS if status else ())
@@ -251,6 +262,16 @@ def baseline_tools(
             for spec in tools
         )
         tools += REFUND_TOOLS + ((REFUND_STATUS_TOOL,) if status else ())
+    if enhanced_guidance:
+        tools = tuple(
+            replace(
+                tool,
+                description=guided_description(
+                    tool.name, tool.description, gateway=False, max_wait_ms=timeouts.max_wait_ms
+                ),
+            )
+            for tool in tools
+        )
     return [_baseline_tool(transport, scheduler, timeouts, spec, worker) for spec in tools]
 
 
