@@ -45,6 +45,7 @@ from pydantic import JsonValue, PrivateAttr
 
 from fivefold.agents.live import PROVIDERS, Provider, SpendMeter
 from fivefold.agents.policy import Mode, Result, scripted_policy
+from fivefold.agents.study_budget import initialize_budget
 from fivefold.agents.worker import SPEND_CAP_TEXT, TOKEN_BUDGET_TEXT, WorkerEnd
 from fivefold.domain.prices import PriceFile, price_file_from_text
 from fivefold.domain.scenario import load_scenario_file
@@ -55,11 +56,12 @@ from fivefold.harness.cells import load_expected
 from fivefold.harness.demo import DEV_001, demo_1_spec
 from fivefold.harness.migrations import drop_database
 from fivefold.harness.models import Live
-from fivefold.harness.run import Config, InprocRun, RunSpec
+from fivefold.harness.run import ENHANCED_GUIDANCE, Config, InprocRun, RunSpec
 from fivefold.harness.study import main as study_main
+from fivefold.harness.study_diagnostics import DIAGNOSTICS
 from fivefold.recorder.__main__ import main
 from fivefold.recorder.cassette import Cassette, response_message
-from fivefold.recorder.playback import play, record, records
+from fivefold.recorder.playback import branch_spec, play, record, records
 
 pytestmark = pytest.mark.pg
 
@@ -818,6 +820,10 @@ def test_study_checks_every_episode_with_the_configured_budget(
     args += ["--cells", "none", "--configs", "G2", "--contracts", "C2", "--episodes", "2"]
     args += ["--live", "fake:m", "--spend-cap-usd", "1", "--prices", str(prices)]
     args += ["--param", "max_tokens=100", "--part-2-budget", str(budget)]
+    assert study_main(args) == 1
+    assert calls == 0
+    assert not out.exists()
+    initialize_budget(budget)
     assert study_main(args) == 0
     blocked = episode_limit == "0.0001"
     assert (calls == 0) == blocked
@@ -827,8 +833,14 @@ def test_study_checks_every_episode_with_the_configured_budget(
     assert len(cassettes) == 2
     for cassette in cassettes:
         assert ("fivefold_refused" in cassette.read_text()) == blocked
+        data = json.loads((out / DIAGNOSTICS / cassette.name).read_text())
+        replies = data["model_responses"]
+        assert (replies["spend_cap_refusals"] > 0) == blocked
+        assert (replies["answered"] == 0) == blocked
+        assert sum(replies.values()) == data["cassette"]["model_calls"]
 
 
+@pytest.mark.parametrize("enhanced_guidance", [False, True])
 def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back(
     admin_dsn: str,
     db_prefix: str,
@@ -837,6 +849,7 @@ def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back
     provider: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    enhanced_guidance: bool,
 ) -> None:
     """F2 at C2 in B0 and G2, seeds 7 and 8, with the fake model: four episodes, each with
     its result and its cassette. The databases are kept here, so that each cassette can
@@ -847,6 +860,8 @@ def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back
     argv += ["--cells", "F2", "--configs", "G2", "B0", "--contracts", "C2", "--episodes", "2"]
     argv += ["--live", "fake:m", "--spend-cap-usd", "1", "--prices", str(prices)]
     argv += ["--param", "temperature=0", "--keep-databases"]
+    if enhanced_guidance:
+        argv += ["--enhanced-guidance"]
     names = [f"F2-C2-{config}-seed-{seed}" for seed in (7, 8) for config in ("B0", "G2")]
     expected = {cell.name: cell for cell in load_expected().cells}
     try:
@@ -864,7 +879,7 @@ def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back
         assert printed[5].endswith(" USD cap on 30 model calls, at prices dated 2026-11-15.")
         assert printed[6].startswith("Ran all 4 episodes.")
         assert sorted(path.name for path in out.iterdir()) == sorted(
-            [*(f"{name}.json" for name in names), "cassettes"]
+            [*(f"{name}.json" for name in names), "cassettes", DIAGNOSTICS]
         )
         assert sorted(path.name for path in (out / "cassettes").iterdir()) == sorted(
             f"{name}.json" for name in names
@@ -874,9 +889,16 @@ def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back
         for number, name in enumerate(names, start=1):
             result = load_result(out / f"{name}.json")
             cassette = Cassette.load(out / "cassettes" / f"{name}.json")
+            diagnostic = json.loads((out / DIAGNOSTICS / f"{name}.json").read_text())
+            assert diagnostic["cassette"]["model_calls"] == len(cassette.calls)
+            assert diagnostic["cassette"]["replay"] == "unverified"
             assert (result.run.model_adapter, result.run.model) == ("live", "fake:m")
             assert result.run.cassette_digest == cassette.digest()
             assert cassette.model.params == {"temperature": 0}
+            expected_guidance = "recovery-v1" if enhanced_guidance else None
+            assert cassette.run.params.get("tool_guidance") == expected_guidance
+            assert isinstance(result.run.params, dict)
+            assert result.run.params.get("tool_guidance") == expected_guidance
             cell = expected[name.rpartition("-seed-")[0]]
             failing = tuple(p.property for p in result.properties if str(p.verdict) == "fail")
             assert (str(result.verdict), failing) == (cell.verdict, cell.failing), name
@@ -887,6 +909,131 @@ def test_a_live_study_saves_each_result_and_cassette_and_the_cassettes_play_back
             assert playback.calls == len(cassette.calls) > 0
     finally:
         drop_study_databases(admin_dsn, prefix)
+
+
+@pytest.mark.parametrize("answer_first", [False, True])
+def test_a_provider_timeout_marks_empty_and_partial_recordings_unplayable(
+    admin_dsn: str,
+    db_prefix: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer_first: bool,
+) -> None:
+    class TimeoutProvider(PolicyProvider):
+        def __init__(self) -> None:
+            super().__init__(usage_by_length)
+
+        async def _agenerate(
+            self,
+            messages: list[BaseMessage],
+            stop: list[str] | None = None,
+            run_manager: Any = None,
+            **kwargs: Any,
+        ) -> ChatResult:
+            if not answer_first or any(isinstance(message, ToolMessage) for message in messages):
+                raise TimeoutError("private provider details")
+            return await super()._agenerate(messages, stop, run_manager, **kwargs)
+
+    monkeypatch.setenv("FIVEFOLD_LIVE", "1")
+    monkeypatch.setitem(
+        PROVIDERS,
+        "fake",
+        Provider(lambda model, params: TimeoutProvider(), frozenset()),
+    )
+    out = tmp_path / "study"
+    prices = write_prices(tmp_path / "prices.yaml", "1", "2")
+    argv = ["--dsn", admin_dsn, "--out", str(out), "--database-prefix", db_prefix]
+    argv += ["--cells", "F2-C2-G2", "--live", "fake:m", "--spend-cap-usd", "1"]
+    argv += ["--prices", str(prices)]
+    assert study_main(argv) == 0
+    name = "F2-C2-G2-seed-7.json"
+    result = load_result(out / name)
+    cassette = Cassette.load(out / "cassettes" / name)
+    text = (out / DIAGNOSTICS / name).read_text()
+    assert "fake:m" not in text and "private provider details" not in text
+    data = json.loads(text)
+    assert data["collection"] == "available"
+    assert data["execution"] == "scored"
+    assert data["workers"]["model_timeouts"] == data["workers"]["errors"] == 1
+    assert data["cassette"]["model_calls"] == len(cassette.calls) == int(answer_first)
+    assert data["cassette"]["state"] == ("recorded" if answer_first else "empty")
+    assert data["cassette"]["replay"] == "unplayable_model_timeout"
+    assert [entry["fault"] for entry in data["faults_planned"]] == ["F2"]
+    assert data["faults_fired"] == []
+    assert data["destination"]["effects_committed"] == 0
+    assert data["reports"]["counted"] is False
+    assert str(result.verdict) == "fail"
+
+
+@pytest.mark.parametrize("config", ["B0", "G2"])
+def test_study_diagnostics_distinguish_malformed_calls_from_fact_lookup_misses(
+    admin_dsn: str,
+    db_prefix: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+) -> None:
+    class MixedToolCallsProvider(PolicyProvider):
+        def __init__(self) -> None:
+            super().__init__(usage_by_length)
+
+        async def _agenerate(
+            self,
+            messages: list[BaseMessage],
+            stop: list[str] | None = None,
+            run_manager: Any = None,
+            **kwargs: Any,
+        ) -> ChatResult:
+            usage = usage_by_length(messages)
+            if any(isinstance(message, ToolMessage) for message in messages):
+                reply = AIMessage("Finished.", usage_metadata=usage)
+            else:
+                reply = AIMessage(
+                    "",
+                    usage_metadata=usage,
+                    tool_calls=[
+                        {"name": "list_suppliers", "args": {}, "id": "read"},
+                        {
+                            "name": "get_quote",
+                            "args": {"supplier_id": "private-missing-supplier", "sku": "X"},
+                            "id": "miss",
+                        },
+                        {"name": "submit_purchase_order", "args": {}, "id": "malformed-write"},
+                    ],
+                    invalid_tool_calls=[
+                        {"name": "get_budget", "args": "{", "id": "invalid", "error": "bad JSON"}
+                    ],
+                )
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    monkeypatch.setenv("FIVEFOLD_LIVE", "1")
+    monkeypatch.setitem(
+        PROVIDERS,
+        "fake",
+        Provider(lambda model, params: MixedToolCallsProvider(), frozenset()),
+    )
+    out = tmp_path / "study"
+    prices = write_prices(tmp_path / "prices.yaml", "1", "2")
+    argv = ["--dsn", admin_dsn, "--out", str(out), "--database-prefix", db_prefix]
+    argv += ["--cells", f"none-C2-{config}", "--live", "fake:m", "--spend-cap-usd", "1"]
+    argv += ["--prices", str(prices)]
+    assert study_main(argv) == 0
+    text = (out / DIAGNOSTICS / f"none-C2-{config}-seed-7.json").read_text()
+    assert "private-missing-supplier" not in text and "bad JSON" not in text
+    diagnostic = json.loads(text)
+    tools = diagnostic["agent_tools"]
+    assert tools["fact_reads_delivered_by_tool"] == {"list_suppliers": 1}
+    assert tools["fact_reads_not_found"] == 1
+    assert diagnostic["cassette"]["parser_invalid_tool_calls"] == 1
+    assert diagnostic["cassette"]["write_proposals"] == 1
+    assert diagnostic["destination"]["writes_sent"] == 0
+    if config == "B0":
+        assert diagnostic["cassette"]["direct_schema_errors"] == 1
+        assert tools["write_proposals_sent"] == tools["malformed_answers_delivered"] == 0
+    else:
+        assert diagnostic["cassette"]["direct_schema_errors"] is None
+        assert tools["write_proposals_sent"] == tools["malformed_answers_delivered"] == 1
+        assert diagnostic["gateway_proposals"]["refusal_reasons"] == {"invalid_args": 1}
 
 
 def test_the_spend_cap_stops_a_live_study_partway_and_the_study_keeps_what_it_ran(
@@ -930,6 +1077,8 @@ def test_the_spend_cap_stops_a_live_study_partway_and_the_study_keeps_what_it_ra
     assert files == [
         "cassettes/none-C2-B0-seed-7.json",
         "cassettes/none-C2-G1-seed-7.json",
+        f"{DIAGNOSTICS}/none-C2-B0-seed-7.json",
+        f"{DIAGNOSTICS}/none-C2-G1-seed-7.json",
         "none-C2-B0-seed-7.json",
         "spend-cap/none-C2-G1-seed-7.json",
     ]
@@ -972,7 +1121,11 @@ def test_a_study_whose_spend_reaches_the_cap_as_an_episode_ends_stops_before_the
     )
     assert printed[3].startswith("The spend cap stopped the study after 1 of 3 episodes.")
     files = sorted(str(path.relative_to(out)) for path in out.rglob("*") if path.is_file())
-    assert files == ["cassettes/none-C2-B0-seed-7.json", "none-C2-B0-seed-7.json"]
+    assert files == [
+        "cassettes/none-C2-B0-seed-7.json",
+        f"{DIAGNOSTICS}/none-C2-B0-seed-7.json",
+        "none-C2-B0-seed-7.json",
+    ]
 
 
 @pytest.mark.parametrize("config", ["B0", "G1", "G2"])
@@ -1029,15 +1182,18 @@ def test_live_parallel_tool_calls_replay_after_argument_key_reordering(
 
 
 @pytest.mark.parametrize("setting", [True, False])
-def test_a_live_run_names_its_cache_setting_and_its_replay_reproduces_it(
+@pytest.mark.parametrize("enhanced_guidance", [False, True])
+def test_cached_live_runs_support_replay_and_branching(
     run_database: Callable[[str], str],
     provider: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
     setting: bool,
+    enhanced_guidance: bool,
 ) -> None:
     """The setting is in the cassette's parameters and in `harness.run.params`, so each
     result names it; cache tokens in the replies' usage reach the meter; and the replay,
-    with no provider and no flag, plays back with the same records."""
+    with no provider and no flag, plays back with the same records. The branch uses the
+    parent's model to check its recorded prefix and its own model from the branch point."""
 
     def cached(messages: Sequence[BaseMessage]) -> UsageMetadata:
         total = usage_by_length(messages)["input_tokens"]
@@ -1063,7 +1219,8 @@ def test_a_live_run_names_its_cache_setting_and_its_replay_reproduces_it(
         "      cache_read_usd_per_million_tokens: 0.2\n"
     )
     meter = SpendMeter(Decimal(1), file)
-    spec = live(demo_1_spec("G2", 7), meter, {"prompt_cache": setting})
+    start = replace(demo_1_spec("G2", 7), enhanced_guidance=enhanced_guidance)
+    spec = live(start, meter, {"prompt_cache": setting})
     run, cassette = record(spec, live_dsn)
 
     assert cassette.model.params == {"prompt_cache": setting}
@@ -1080,8 +1237,22 @@ def test_a_live_run_names_its_cache_setting_and_its_replay_reproduces_it(
     assert meter.cache_adjusted_usd < meter.spent_usd
     assert "cache-adjusted" in meter.summary()
 
+    branch_dsn = run_database(f"cache_{tag}_branch")
+    branch_params: dict[str, JsonValue] = {"prompt_cache": not setting}
+    following = Live("fake", "m", branch_params, spend=SpendMeter(Decimal(1), file))
+    branch, branched = record(branch_spec(cassette, SCENARIO, 1, following), branch_dsn)
+    assert branch.result.ends == run.result.ends
+    assert branched.model.params == branched.run.params["model"] == branch_params
+    assert branched.run.params.get("tool_guidance") == (
+        ENHANCED_GUIDANCE if enhanced_guidance else None
+    )
+    assert branched.calls[0].response == cassette.calls[0].response
+
     no_provider(monkeypatch)
     playback = play(cassette, SCENARIO, original=live_dsn, replay=replay_dsn)
     assert playback.differences == ()
     [(replayed,)] = rows(replay_dsn, "SELECT params FROM harness.run")
     assert replayed["model"] == named["model"]
+    assert play(
+        branched, SCENARIO, original=branch_dsn, replay=run_database(f"cache_{tag}_branch_replay")
+    ).matches

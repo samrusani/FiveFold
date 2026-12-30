@@ -162,11 +162,18 @@ the study command. Keep one private JSON file with these fields.
 | `episode_cap_usd` | Positive episode limit up to USD 1 |
 | `model_caps_usd` | Full `provider:model` IDs mapped to positive allocations within the model and total ceilings |
 
-Use the same file and adjacent `FILE.sqlite3` ledger for calibration,
-all seeds and any restarts. Keep both outside Git. Moving or replacing
-the file without its ledger would lose the spending history. The first
-use pins the allocation bytes. A new approval or a missing ledger needs
-manual reconciliation before any further calls.
+Initialize each newly approved allocation offline before its first study.
+
+```sh
+uv run --locked python -m fivefold.agents.study_budget init --budget "$PART_2_BUDGET"
+```
+
+Initialization pins the exact allocation bytes in an adjacent `FILE.sqlite3`
+ledger. It needs no provider credentials and refuses to replace an existing
+ledger. An existing valid ledger can be used with the same allocation file.
+Use that same pair for calibration, all seeds and any restarts. Keep both
+outside Git. If the ledger is missing or damaged, recover it and reconcile
+against provider records before any further calls.
 
 Set a positive integer `max_tokens` for OpenAI or Anthropic and
 `max_output_tokens` for Google through `--param`. The command cap must

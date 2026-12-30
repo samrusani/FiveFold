@@ -374,7 +374,7 @@ def test_a_call_past_its_time_limit_marks_its_cost_unknown_and_ends_its_wait(
     asyncio.run(call())
     if guarded:
         with pytest.raises(ValueError, match="unknown spend"):
-            start_budget(tmp_path)
+            reopen_budget(tmp_path)
 
 
 @pytest.mark.parametrize("priced", [True, False])
@@ -454,8 +454,13 @@ def test_a_call_at_the_cap_is_refused_after_its_think_and_never_sent() -> None:
     assert meter.calls == 1
 
 
+def reopen_budget(tmp_path: Path) -> StudyBudget:
+    return StudyBudget(tmp_path / "ledger", "fake:m", Decimal("1"), Decimal("0.01"), 100)
+
+
 def start_budget(tmp_path: Path) -> StudyBudget:
-    guard = StudyBudget(tmp_path / "ledger", "fake:m", Decimal("1"), Decimal("0.01"), 100)
+    StudyBudget.initialize_ledger(tmp_path / "ledger")
+    guard = reopen_budget(tmp_path)
     guard.begin_episode("first")
     return guard
 
@@ -490,7 +495,7 @@ def test_unreliable_paid_usage_blocks_the_next_request_and_restart(
     assert refusal(asyncio.run(model.ainvoke(request))) == SPEND_CAP
     assert events.count("provider") == 1
     with pytest.raises(ValueError, match="unknown spend"):
-        start_budget(tmp_path)
+        reopen_budget(tmp_path)
 
 
 @pytest.mark.parametrize("write,charge", [(True, "0.0002"), (False, "0.00012")])
@@ -515,7 +520,7 @@ def test_study_charges_the_larger_of_flat_and_cache_price(
     meter.charge("fake:m", rate, counts)
     assert meter.unknown is None
     assert guard.command_spent == Decimal(charge)
-    start_budget(tmp_path)
+    reopen_budget(tmp_path)
 
 
 def test_study_checks_the_next_charge_before_sending_bound_tools(tmp_path: Path) -> None:
