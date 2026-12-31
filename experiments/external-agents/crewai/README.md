@@ -1,6 +1,9 @@
 # CrewAI driver
 
-Runs one episode of the procurement task through CrewAI (`crewai==1.15.45`), as record 0027, Part 1 says: one agent, one task, every model call through the metering proxy (`../proxy`). Its own project: `pyproject.toml`, `uv.lock` (hash-pinned), `Dockerfile`. It imports no FiveFold package, because CrewAI 1.15.45 needs pydantic below 2.13 and FiveFold needs 2.14.3 or later.
+This driver runs one procurement episode with `crewai==1.15.54` under record 0027, Part 1.
+It uses one agent, one task and the [metering proxy](../proxy) for every model call.
+Keep the driver in its own locked environment. It uses MCP 1.x while FiveFold uses MCP 2.x.
+The task needs no PDF extraction, so the lock excludes the optional PDF tools and Pillow.
 
 ## Run it
 

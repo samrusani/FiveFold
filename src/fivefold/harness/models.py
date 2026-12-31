@@ -200,7 +200,7 @@ def check_live(spec: Live, environ: Mapping[str, str]) -> tuple[SpendMeter, Mode
     price = spec.spend.prices.price(spec.provider, spec.model)
     if environ.get("LANGSMITH_GATEWAY"):
         raise LiveRefused("a live run refuses LANGSMITH_GATEWAY: unset it")
-    # LangSmith 0.14.17 checks V2 before TRACING, with LANGSMITH before LANGCHAIN.
+    # LangSmith 0.18.4 checks V2 before TRACING, with LANGSMITH before LANGCHAIN.
     for name in (
         "LANGSMITH_TRACING_V2",
         "LANGCHAIN_TRACING_V2",

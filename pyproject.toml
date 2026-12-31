@@ -18,8 +18,11 @@ dependencies = [
     "langchain-ollama==1.1.0",
     "langchain-openai==1.8.0",
     "langgraph==1.2.22",
-    "langgraph-checkpoint-postgres==3.2.1",
+    "langgraph-checkpoint-postgres==3.3.1",
     "langgraph-prebuilt==1.1.2",
+    # Keep existing installations off the older SDK and tracer that require orjson.
+    "langgraph-sdk>=0.4.16,<0.5",
+    "langsmith>=0.17,<1",
     "mcp==2.3.0",
     "psycopg[binary]>=3.3.9,<3.4",
     "pydantic>=2.14.3,<3",

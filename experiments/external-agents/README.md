@@ -4,6 +4,11 @@ Use [record 0027](../../docs/adr/0027-external-evaluation-protocol.md) for the c
 models and analysis. Set up the pinned tools in [CONTRIBUTING](../../CONTRIBUTING.md).
 Run the zero-cost checks before review.
 
+The development locks changed on 31 December 2026. CrewAI 1.15.54 and LiteLLM
+1.109.0 replace the earlier pins for scripted checks. Before collecting new data,
+record the [CrewAI](crewai) and [ADK](google-adk) dependency changes and image
+digests in the study plan. Keep existing recordings tied to their original builds.
+
 ```sh
 make preflight-openai-agents preflight-google-adk preflight-crewai
 (cd experiments/external-agents/proxy && uv run --locked pytest -q)

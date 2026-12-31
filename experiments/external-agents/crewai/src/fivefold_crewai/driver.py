@@ -2,7 +2,7 @@
 
 The agent and the crew keep every optional CrewAI feature off, and the settings that
 switch them off are the ones listed in `README.md`. Each is a documented field checked in
-crewai 1.15.45 (`crewai/agent/core.py`, `crewai/agents/agent_builder/base_agent.py`,
+crewai 1.15.54 (`crewai/agent/core.py`, `crewai/agents/agent_builder/base_agent.py`,
 `crewai/crew.py`, `crewai/task.py`, `crewai/llms/providers/openai/completion.py`):
 
 - `OpenAICompletion(model=, base_url=, api_key=, custom_openai=True, max_retries=0)`: with
