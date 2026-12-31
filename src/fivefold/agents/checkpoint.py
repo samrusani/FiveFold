@@ -9,7 +9,7 @@ so the run would go idle while a query is in flight. `InlinePostgresSaver` is th
 saver with async methods that call the sync ones directly: each checkpoint write is part
 of the agent's step, as every other database call in a run is (0009).
 
-Checked in langgraph-checkpoint-postgres 3.2.1 and langgraph-checkpoint 4.3.2: the sync
+Checked in langgraph-checkpoint-postgres 3.3.1 and langgraph-checkpoint 4.3.2: the sync
 `PostgresSaver` takes a psycopg connection made with `autocommit=True`,
 `prepare_threshold=0` and `row_factory=dict_row` (as its `from_conn_string` makes one),
 and `setup()` creates its tables; the base saver's async methods raise

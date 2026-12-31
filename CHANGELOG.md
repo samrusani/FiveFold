@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Updated the checkpoint, tracing, evaluation and viewer dependencies. The Python locks now use meteorjson in place of orjson. The CrewAI driver omits unused PDF tools and the ADK driver uses filelock 4.7.0.
 - On a C3 precondition failure, the gateway returns validated stale facts from the destination in the write result and subsequent action status. Approval failures alone supply no stale facts.
 - [Paid study controls](experiments/external-agents/README.md#paid-part-2-controls) reserve the next call against the command, model and episode limits before dispatch. An uncertain charge stays reserved across restarts. A missing ledger stops the study.
 - Branching from a recording with prompt caching enabled can use a different cache setting while preserving the original run settings and tool guidance.

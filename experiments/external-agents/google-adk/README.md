@@ -1,6 +1,10 @@
 # Google ADK driver
 
-One episode of the procurement task through Google's Agent Development Kit, for record 0027, Part 1. The pin is `google-adk[mcp]==2.15.1`, and `litellm==1.106.2` beside it (ADK imports LiteLLM only from its `extensions` and `all` extras, which pull in dozens of unrelated packages; the version is the top of ADK's declared range, `>=1.84,<1.106.3`). The lock, `uv.lock`, pins the full set with hashes.
+This driver runs one procurement episode with `google-adk[mcp]==2.15.1` under record 0027, Part 1.
+It installs `litellm==1.109.0` separately so the lock can use `filelock==4.7.0`.
+ADK's unused `extensions` and `all` extras cap LiteLLM below 1.106.3.
+This combination falls outside that range. Recheck the request roles, instructions and tools
+with `make preflight-google-adk` after each update.
 
 It is its own project and cannot share an environment with FiveFold: ADK needs `google-genai<3`, and FiveFold's `langchain-google-genai==4.5.0` needs `google-genai>=3.2`. So the driver imports nothing from FiveFold. It reads a spec file instead.
 

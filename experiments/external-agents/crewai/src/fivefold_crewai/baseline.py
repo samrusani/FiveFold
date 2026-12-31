@@ -10,7 +10,7 @@ in that time, a failed connection or a 5xx status is an error. CrewAI hands a to
 error to the model as text (`Error executing tool: ...`); it has no retry policy of its
 own for tools, so nothing here retries.
 
-Checked in crewai 1.15.45: `crewai.tools.BaseTool` (`name`, `description`, `args_schema`,
+Checked in crewai 1.15.54: `crewai.tools.BaseTool` (`name`, `description`, `args_schema`,
 abstract `_run`); `crewai.utilities.pydantic_schema_utils.create_model_from_schema`.
 """
 

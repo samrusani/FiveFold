@@ -7,10 +7,10 @@ license = "Apache-2.0"
 dependencies = [
     # The one SDK requirement. The `mcp` extra brings the MCP client that McpToolset needs.
     "google-adk[mcp]==2.15.1",
-    # ADK's LiteLlm adapter imports litellm, which ADK declares only in its `extensions` and
-    # `all` extras (litellm>=1.84,<1.106.3). Those extras pull in dozens of unrelated
-    # packages, so the lock pins litellm itself, at the top of ADK's declared range.
-    "litellm==1.106.2",
+    # Install the adapter dependency separately. ADK's unused extensions and all extras
+    # cap LiteLLM below 1.106.3, which excludes the versions allowing filelock 4.
+    "litellm==1.109.0",
+    "filelock>=4.3,<5",
 ]
 
 [dependency-groups]

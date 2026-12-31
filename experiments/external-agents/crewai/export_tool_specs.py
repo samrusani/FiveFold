@@ -1,7 +1,6 @@
 """Write `tool_specs.json`: B0 and gateway tools, from FiveFold's own request models.
 
-The driver's environment cannot hold the `fivefold` package: CrewAI 1.15.45 needs
-pydantic below 2.13 and FiveFold needs 2.14.3 or later. So this script runs in the core
+CrewAI needs MCP 1.x and FiveFold needs MCP 2.x. This script runs in the core
 environment and writes each tool's name, description and JSON schema, taken from the same
 specs `fivefold.agents.tools.baseline_tools` builds its tools from. The driver reads the
 file. A preflight test regenerates it and compares.

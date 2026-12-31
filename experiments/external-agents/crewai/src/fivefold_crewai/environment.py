@@ -1,6 +1,6 @@
 """Switch CrewAI's own network and prompting features off, before `crewai` is imported.
 
-Checked in crewai 1.15.45 and crewai-core (installed beside it):
+Checked in crewai 1.15.54 and crewai-core (installed beside it):
 - `crewai_core/telemetry.py`, `Telemetry._is_telemetry_disabled`: telemetry is off when
   any of `OTEL_SDK_DISABLED`, `CREWAI_DISABLE_TELEMETRY` or `CREWAI_DISABLE_TRACKING` is
   a yes-value. It is read when the telemetry singleton is built, so these go in first.
